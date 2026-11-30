@@ -9,7 +9,7 @@ const getStoredVal = (key) => {
 };
 
 export const getSupabaseConfig = () => {
-  const url = import.meta.env.VITE_SUPABASE_URL || getStoredVal('claye_supabase_url') || 'https://nzoqrzdpyhhzxuwmrcux.supabase.co';
+  const url = import.meta.env.VITE_SUPABASE_URL || getStoredVal('claye_supabase_url') || 'https://nzoqrzdpyhhzxumwrcux.supabase.co';
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || getStoredVal('claye_supabase_anon_key') || '';
   return { url, anonKey };
 };

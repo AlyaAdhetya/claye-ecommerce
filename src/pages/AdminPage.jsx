@@ -30,7 +30,7 @@ export default function AdminPage() {
 
   // Konfigurasi Supabase
   const [supabaseUrlInput, setSupabaseUrlInput] = useState(() => {
-    return localStorage.getItem('claye_supabase_url') || 'https://nzoqrzdpyhhzxuwmrcux.supabase.co';
+    return localStorage.getItem('claye_supabase_url') || 'https://nzoqrzdpyhhzxumwrcux.supabase.co';
   });
   const [supabaseKeyInput, setSupabaseKeyInput] = useState(() => {
     return localStorage.getItem('claye_supabase_anon_key') || '';
@@ -2260,7 +2260,7 @@ export default function AdminPage() {
                           type="text"
                           value={supabaseUrlInput}
                           onChange={(e) => setSupabaseUrlInput(e.target.value)}
-                          placeholder="https://nzoqrzdpyhhzxuwmrcux.supabase.co"
+                          placeholder="https://nzoqrzdpyhhzxumwrcux.supabase.co"
                           style={{ width: '100%', padding: '0.75rem', borderRadius: '6px', border: '1px solid #DED8CF', backgroundColor: '#FFFFFF', fontSize: '0.88rem' }}
                         />
                       </div>
