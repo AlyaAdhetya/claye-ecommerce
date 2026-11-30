@@ -177,6 +177,45 @@ export const INITIAL_REGISTERED_USERS = [
   }
 ];
 
+// Sintesis audio chime notifikasi pesanan ramah telinga menggunakan Web Audio API murni
+export const playNotificationChime = () => {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    if (ctx.state === 'suspended') {
+      ctx.resume();
+    }
+    const now = ctx.currentTime;
+
+    // Nada 1: E5 (659.25 Hz)
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(659.25, now);
+    gain1.gain.setValueAtTime(0.2, now);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.3);
+
+    // Nada 2: B5 (987.77 Hz)
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(987.77, now + 0.12);
+    gain2.gain.setValueAtTime(0.25, now + 0.12);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(now + 0.12);
+    osc2.stop(now + 0.55);
+  } catch (e) {
+    console.warn('Audio chime warning:', e);
+  }
+};
+
 export function ShopProvider({ children }) {
   const [products, setProducts] = useState(() => {
     try {
@@ -184,10 +223,15 @@ export function ShopProvider({ children }) {
       if (saved) {
         const parsed = JSON.parse(saved);
         const savedMap = new Map(parsed.map(p => [p.id, p]));
-        // Ambil setiap produk dari INITIAL_PRODUCTS dan merge dengan data saved (jika ada edit admin)
+        // Ambil setiap produk dari INITIAL_PRODUCTS dan merge dengan data saved
         const merged = INITIAL_PRODUCTS.map(initP => {
           if (savedMap.has(initP.id)) {
-            return { ...initP, ...savedMap.get(initP.id) };
+            const savedItem = savedMap.get(initP.id);
+            // Prioritaskan thumbnails dari data tersimpan jika multi-foto, atau fallback ke galeri lengkap bawaan
+            const thumbs = (savedItem.thumbnails && savedItem.thumbnails.length > 1) 
+              ? savedItem.thumbnails 
+              : (initP.thumbnails || [savedItem.image || initP.image]);
+            return { ...initP, ...savedItem, thumbnails: thumbs };
           }
           return initP;
         });
@@ -336,6 +380,49 @@ export function ShopProvider({ children }) {
       return INITIAL_ORDERS;
     }
   });
+
+  // ── SISTEM NOTIFIKASI PESANAN ADMIN REAL-TIME ──
+  const [adminNotifications, setAdminNotifications] = useState(() => {
+    try {
+      const saved = localStorage.getItem('claye_admin_notifications_v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+      return [
+        {
+          id: 'notif-init-1',
+          orderId: '#CLY-2026-129',
+          patron: 'Tasya Salsabila',
+          amount: 63000,
+          itemsSummary: 'Artisan Floral Ceramic Plates (CER-PLT-003)',
+          date: '30 Nov 2026',
+          timestamp: new Date().toISOString(),
+          read: true
+        },
+        {
+          id: 'notif-init-2',
+          orderId: '#CLY-2026-104',
+          patron: 'Dini Pratiwi',
+          amount: 105000,
+          itemsSummary: 'Artisan Ceramic Bowls Collection (CER-BWL-005)',
+          date: '27 Nov 2026',
+          timestamp: new Date(Date.now() - 3600000 * 24 * 3).toISOString(),
+          read: true
+        }
+      ];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('claye_admin_notifications_v2', JSON.stringify(adminNotifications));
+    } catch (e) {
+      console.warn('Gagal menyimpan notifikasi admin:', e);
+    }
+  }, [adminNotifications]);
 
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatInitialPrompt, setChatInitialPrompt] = useState('');
@@ -976,6 +1063,48 @@ export function ShopProvider({ children }) {
 
   const primaryAddress = addresses.find(a => a.isPrimary) || addresses[0] || null;
 
+  // ── MANAJEMEN NOTIFIKASI PESANAN BARU ADMIN ──
+  const addAdminNotification = (order) => {
+    if (!order) return;
+    const newNotif = {
+      id: 'notif-' + (order.id || Date.now()) + '-' + Math.random().toString(36).substring(2, 6),
+      orderId: order.id || '#CLY-2026-NEW',
+      patron: order.patron || 'Pelanggan Baru',
+      amount: order.grandTotal || order.total || 0,
+      itemsSummary: order.itemsSummary || 'Karya Keramik Kurasi',
+      date: order.date || new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }),
+      timestamp: new Date().toISOString(),
+      read: false
+    };
+
+    setAdminNotifications(prev => [newNotif, ...prev.filter(n => n.orderId !== order.id)]);
+    playNotificationChime();
+    showToast(`🔔 Pesanan Baru Masuk! ${newNotif.orderId} dari ${newNotif.patron} (Rp ${Number(newNotif.amount).toLocaleString('id-ID')})`, 'success');
+  };
+
+  const markNotificationAsRead = (id) => {
+    setAdminNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
+  };
+
+  const markAllNotificationsAsRead = () => {
+    setAdminNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    showToast('Semua notifikasi ditandai telah dibaca.', 'info');
+  };
+
+  const unreadNotificationCount = adminNotifications.filter(n => !n.read).length;
+
+  const simulateNewOrderNotification = () => {
+    const mockOrderNum = Math.floor(100 + Math.random() * 900);
+    const mockOrder = {
+      id: `#CLY-2026-${mockOrderNum}`,
+      patron: 'Rahmat Hidayat (Uji Simulasi)',
+      itemsSummary: 'Artisan Ceramic Bowls Collection (CER-BWL-004) x2',
+      grandTotal: 105000,
+      date: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+    };
+    addAdminNotification(mockOrder);
+  };
+
   const createOrder = (orderData) => {
     const randNum = Math.floor(100 + Math.random() * 900);
     const orderId = `#CLY-2026-${randNum}`;
@@ -1043,6 +1172,9 @@ export function ShopProvider({ children }) {
 
     // Hapus hanya barang yang fix dibeli; barang yang tidak dicentang tetap tersimpan di keranjang
     setCart(prev => prev.filter(i => i.selected === false));
+
+    // Notifikasi pesanan baru untuk admin
+    addAdminNotification(newOrder);
 
     // Simpan ke Supabase jika terhubung
     if (isSupabaseConfigured()) {
@@ -1291,7 +1423,13 @@ export function ShopProvider({ children }) {
       saveAddress,
       setPrimaryAddress,
       deleteAddress,
-      primaryAddress
+      primaryAddress,
+      adminNotifications,
+      addAdminNotification,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
+      unreadNotificationCount,
+      simulateNewOrderNotification,
     }}>
       {children}
     </ShopContext.Provider>

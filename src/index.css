@@ -351,6 +351,90 @@ input, select, textarea {
   padding: 4px;
 }
 
+.notif-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  background: #C23934;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  border-radius: 10px;
+  padding: 1px 5px;
+  min-width: 16px;
+  text-align: center;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.notif-wrapper {
+  position: relative;
+}
+
+.notif-dropdown-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 320px;
+  background: #FFFFFF;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.12);
+  z-index: 999;
+  overflow: hidden;
+}
+
+@media (max-width: 480px) {
+  .notif-dropdown-panel {
+    width: 290px;
+    right: -40px;
+  }
+}
+
+.notif-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-charcoal);
+  background: #FAF7F2;
+}
+
+.notif-item {
+  padding: 10px 16px;
+  border-bottom: 1px solid #F3EFE8;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.notif-item:hover {
+  background: #FAF7F2;
+}
+
+.notif-item.unread {
+  background: #FFF8F0;
+  border-left: 3px solid var(--color-terracotta);
+}
+
+.notif-unread-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #C23934;
+  flex-shrink: 0;
+}
+
+.notif-empty-state {
+  padding: 20px 16px;
+  text-align: center;
+  color: #8A857F;
+  font-size: 0.82rem;
+}
+
 .notif-dot {
   position: absolute;
   top: 3px;

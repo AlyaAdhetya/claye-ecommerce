@@ -9,7 +9,10 @@ export const INITIAL_PRODUCTS = [
     oldPrice: 55000,
     image: '/assets/images/katalog_bowl.jpg',
     thumbnails: [
-      '/assets/images/katalog_bowl.jpg'
+      '/assets/images/katalog_bowl.jpg',
+      '/assets/images/product_bowl.jpg',
+      '/assets/images/product_neko_bowl.jpg',
+      '/assets/images/product_neko_bowl_studio.jpg'
     ],
     imageFit: 'contain',
     imageScale: 100,
@@ -52,7 +55,10 @@ export const INITIAL_PRODUCTS = [
     oldPrice: 45000,
     image: '/assets/images/katalog_cup.jpg',
     thumbnails: [
-      '/assets/images/katalog_cup.jpg'
+      '/assets/images/katalog_cup.jpg',
+      '/assets/images/product_mug.jpg',
+      '/assets/images/product_neko_mug.jpg',
+      '/assets/images/product_dusk_mug.jpg'
     ],
     imageFit: 'contain',
     imageScale: 100,
@@ -90,7 +96,9 @@ export const INITIAL_PRODUCTS = [
     oldPrice: null,
     image: '/assets/images/katalog_mug.jpg',
     thumbnails: [
-      '/assets/images/katalog_mug.jpg'
+      '/assets/images/katalog_mug.jpg',
+      '/assets/images/product_dusk_mug.jpg',
+      '/assets/images/product_mug.jpg'
     ],
     imageFit: 'contain',
     imageScale: 100,
@@ -126,7 +134,9 @@ export const INITIAL_PRODUCTS = [
     image: '/assets/images/katalog_plate_1.jpg',
     thumbnails: [
       '/assets/images/katalog_plate_1.jpg',
-      '/assets/images/katalog_plate_2.jpg'
+      '/assets/images/katalog_plate_2.jpg',
+      '/assets/images/katalog_plate_3.jpg',
+      '/assets/images/product_plate.jpg'
     ],
     imageFit: 'contain',
     imageScale: 100,
@@ -166,7 +176,9 @@ export const INITIAL_PRODUCTS = [
     oldPrice: 62000,
     image: '/assets/images/katalog_plate_3.jpg',
     thumbnails: [
-      '/assets/images/katalog_plate_3.jpg'
+      '/assets/images/katalog_plate_3.jpg',
+      '/assets/images/katalog_plate_1.jpg',
+      '/assets/images/product_plate.jpg'
     ],
     imageFit: 'contain',
     imageScale: 100,
@@ -206,7 +218,9 @@ export const INITIAL_PRODUCTS = [
     oldPrice: 320000,
     image: '/assets/images/katalog_tableware_set.jpg',
     thumbnails: [
-      '/assets/images/katalog_tableware_set.jpg'
+      '/assets/images/katalog_tableware_set.jpg',
+      '/assets/images/product_silver_teaset.jpg',
+      '/assets/images/product_teapot.jpg'
     ],
     imageFit: 'contain',
     imageScale: 100,
@@ -241,7 +255,10 @@ export const INITIAL_PRODUCTS = [
     oldPrice: 58000,
     image: '/assets/images/katalog_moroccan_bowl.jpg',
     thumbnails: [
-      '/assets/images/katalog_moroccan_bowl.jpg'
+      '/assets/images/katalog_moroccan_bowl.jpg',
+      '/assets/images/katalog_bowl.jpg',
+      '/assets/images/product_bowl.jpg',
+      '/assets/images/product_neko_bowl_studio.jpg'
     ],
     imageFit: 'contain',
     imageScale: 100,

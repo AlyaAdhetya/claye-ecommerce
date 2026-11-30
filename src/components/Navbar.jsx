@@ -2,11 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { useShop } from '../context/ShopContext';
 
 export default function Navbar() {
-  const { cartCount, user, logout, currentRoute, navigate, openConcierge, openAdminStorefront } = useShop();
+  const {
+    cartCount, user, logout, currentRoute, navigate, openConcierge, openAdminStorefront,
+    adminNotifications, markNotificationAsRead, markAllNotificationsAsRead,
+    unreadNotificationCount, simulateNewOrderNotification
+  } = useShop();
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [navSearchQuery, setNavSearchQuery] = useState('');
+  const [notifPanelOpen, setNotifPanelOpen] = useState(false);
 
   const isAdminPage = currentRoute === '/admin' || currentRoute.startsWith('/admin');
 
@@ -17,6 +22,15 @@ export default function Navbar() {
     window.addEventListener('scroll', onScroll);
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  // Tutup panel notifikasi saat klik di luar
+  useEffect(() => {
+    const handler = (e) => {
+      if (!e.target.closest('.notif-wrapper')) setNotifPanelOpen(false);
+    };
+    if (notifPanelOpen) document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [notifPanelOpen]);
 
   const handleNav = (path) => {
     navigate(path);
@@ -48,17 +62,71 @@ export default function Navbar() {
           </div>
 
           <div className="admin-topbar-right">
-            <button
-              onClick={() => openConcierge('Notifikasi pesanan baru dan pembaruan inventaris')}
-              className="admin-notification-bell"
-              title="Notifikasi"
-              aria-label="Notifikasi"
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
-              </svg>
-            </button>
+            {/* LONCENG NOTIFIKASI PESANAN BARU */}
+            <div className="notif-wrapper">
+              <button
+                onClick={() => setNotifPanelOpen(prev => !prev)}
+                className="admin-notification-bell"
+                title="Notifikasi Pesanan"
+                aria-label="Notifikasi"
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                  <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                </svg>
+                {unreadNotificationCount > 0 && (
+                  <span className="notif-badge">
+                    {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                  </span>
+                )}
+              </button>
+
+              {notifPanelOpen && (
+                <div className="notif-dropdown-panel">
+                  <div className="notif-panel-header">
+                    <span>🔔 Notifikasi Pesanan</span>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <button
+                        onClick={markAllNotificationsAsRead}
+                        style={{ fontSize: '0.72rem', color: '#6E6962', background: 'none', border: 'none', cursor: 'pointer' }}
+                      >
+                        Tandai Semua Dibaca
+                      </button>
+                      <button
+                        onClick={simulateNewOrderNotification}
+                        title="Uji Notifikasi Baru"
+                        style={{ fontSize: '0.72rem', color: '#B87355', background: 'none', border: 'none', cursor: 'pointer' }}
+                      >
+                        + Uji
+                      </button>
+                    </div>
+                  </div>
+                  {!adminNotifications || adminNotifications.length === 0 ? (
+                    <div className="notif-empty-state">Belum ada notifikasi pesanan baru.</div>
+                  ) : (
+                    <div style={{ maxHeight: '340px', overflowY: 'auto' }}>
+                      {adminNotifications.slice(0, 15).map(notif => (
+                        <div
+                          key={notif.id}
+                          className={`notif-item ${!notif.read ? 'unread' : ''}`}
+                          onClick={() => { markNotificationAsRead(notif.id); setNotifPanelOpen(false); }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <strong style={{ fontSize: '0.82rem' }}>{notif.orderId}</strong>
+                            {!notif.read && <span className="notif-unread-dot" />}
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: '#6E6962', margin: '2px 0' }}>{notif.patron}</div>
+                          <div style={{ fontSize: '0.78rem' }}>{notif.itemsSummary}</div>
+                          <div style={{ fontSize: '0.72rem', color: '#8A857F', marginTop: '2px' }}>
+                            Rp {Number(notif.amount).toLocaleString('id-ID')} · {notif.date}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* PROFIL AKUN ADMIN */}
             <button
