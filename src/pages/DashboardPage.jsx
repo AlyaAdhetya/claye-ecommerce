@@ -504,11 +504,11 @@ export default function DashboardPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <button
-                onClick={() => login('arumi@example.com', 'claye2026', 'customer')}
+                onClick={() => login('saputri.rahma@gmail.com', 'claye123')}
                 className="claye-terracotta-btn"
                 style={{ width: '100%', padding: '14px' }}
               >
-                Masuk Cepat sebagai Pembeli (Arumi) →
+                Masuk Cepat sebagai Pembeli (Saputri) →
               </button>
 
               <button

@@ -312,7 +312,13 @@ export function ShopProvider({ children }) {
       const saved = localStorage.getItem('claye_registered_users_v6');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter(u => {
+            const em = (u.email || '').toLowerCase();
+            const nm = (u.fullName || u.name || '').toLowerCase();
+            return em !== 'arumi@example.com' && nm !== 'arumi';
+          });
+        }
       }
       return INITIAL_REGISTERED_USERS;
     } catch {
@@ -565,7 +571,13 @@ export function ShopProvider({ children }) {
       const saved = localStorage.getItem('claye_orders_id_v8');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.filter(o =>
+            o.id !== 'CLY-EXP-86104-PLM' &&
+            (o.patron || '').toLowerCase() !== 'arumi' &&
+            (o.email || '').toLowerCase() !== 'arumi@example.com'
+          );
+        }
       }
       return INITIAL_ORDERS;
     } catch {

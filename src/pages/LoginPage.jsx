@@ -140,7 +140,7 @@ export default function LoginPage() {
                 </label>
                 <input
                   type="text"
-                  placeholder="contoh: Arumi Paramitha"
+                  placeholder="contoh: Saputri Rahma"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   style={{
