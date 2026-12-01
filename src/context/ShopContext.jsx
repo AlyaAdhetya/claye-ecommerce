@@ -424,10 +424,6 @@ export function ShopProvider({ children }) {
   useEffect(() => {
     registeredUsersRef.current = registeredUsers;
   }, [registeredUsers]);
-  const ordersRef = useRef(orders);
-  useEffect(() => {
-    ordersRef.current = orders;
-  }, [orders]);
 
   // Sinkronkan keranjang & wishlist saat akun berganti (lokal + Supabase)
   useEffect(() => {
@@ -592,6 +588,11 @@ export function ShopProvider({ children }) {
       return INITIAL_ORDERS;
     }
   });
+
+  const ordersRef = useRef(orders);
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
 
   // ── SISTEM NOTIFIKASI PESANAN ADMIN REAL-TIME ──
   const [adminNotifications, setAdminNotifications] = useState(() => {
