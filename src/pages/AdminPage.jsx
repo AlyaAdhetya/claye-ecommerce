@@ -682,25 +682,38 @@ export default function AdminPage() {
     return true;
   });
 
-  const handleDownloadSalesReportCSV = () => {
-    const headers = [
-      'ID Pesanan',
-      'Tanggal Transaksi',
-      'Nama Pemesan',
-      'Nomor WhatsApp',
-      'Kota & Wilayah',
-      'Alamat Lengkap Pengiriman',
-      'Karya Keramik & Varian',
-      'Jumlah Item (pcs)',
-      'Subtotal Produk (Rp)',
-      'Ongkos Kirim COD (Rp)',
-      'Total Pembayaran (Rp)',
-      'Metode Pembayaran',
-      'Status Pembayaran',
-      'Status Pengiriman'
-    ];
+  const downloadCSVFile = (filename, headers, rows) => {
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
-    const rows = adminOrders.map(ord => {
+  const ORDER_CSV_HEADERS = [
+    'ID Pesanan',
+    'Tanggal Transaksi',
+    'Nama Pemesan',
+    'Nomor WhatsApp',
+    'Kota & Wilayah',
+    'Alamat Lengkap Pengiriman',
+    'Karya Keramik & Varian',
+    'Jumlah Item (pcs)',
+    'Subtotal Produk (Rp)',
+    'Ongkos Kirim COD (Rp)',
+    'Total Pembayaran (Rp)',
+    'Metode Pembayaran',
+    'Status Pembayaran',
+    'Status Pengiriman'
+  ];
+
+  const buildOrderCsvRows = (orderList) =>
+    orderList.map(ord => {
       const itemsCount = ord.items ? ord.items.reduce((s, it) => s + (it.quantity || 1), 0) : 1;
       const cleanAddress = (ord.address || ord.shippingAddress || '').replace(/[\r\n,]+/g, ' ');
       const itemsText = (ord.itemsSummary || (ord.items ? ord.items.map(it => `${it.name} (${it.selectedCode || it.code || '-'}) x${it.quantity || 1}`).join('; ') : '-')).replace(/[\r\n,]+/g, ' ');
@@ -724,17 +737,42 @@ export default function AdminPage() {
       ].join(',');
     });
 
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `Laporan_Penjualan_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const handleDownloadSalesReportCSV = () => {
+    const rows = buildOrderCsvRows(adminOrders);
+    downloadCSVFile(`Laporan_Penjualan_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, ORDER_CSV_HEADERS, rows);
     showToast('Laporan Keuangan Penjualan (.CSV) berhasil diunduh.', 'success');
+  };
+
+  const handleDownloadOrdersCSV = () => {
+    const targetOrders = filteredOrders.length > 0 ? filteredOrders : adminOrders;
+    const rows = buildOrderCsvRows(targetOrders);
+    downloadCSVFile(`Data_Pesanan_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, ORDER_CSV_HEADERS, rows);
+    showToast(`Data ${targetOrders.length} pesanan (.CSV) berhasil diunduh.`, 'success');
+  };
+
+  const handleDownloadCustomersCSV = () => {
+    const headers = [
+      'Nama Pelanggan',
+      'Email',
+      'No. WhatsApp',
+      'Kota',
+      'Terdaftar Sejak',
+      'Status / Segmen',
+      'Total Pesanan',
+      'Total Belanja (Rp)'
+    ];
+    const rows = collectors.map(c => [
+      `"${(c.name || '-').replace(/"/g, '""')}"`,
+      `"${(c.email || '-').replace(/"/g, '""')}"`,
+      `"${(c.phone || '-').replace(/"/g, '""')}"`,
+      `"${(c.city || 'Kota Palembang').replace(/"/g, '""')}"`,
+      `"${c.joinedYear || '2026'}"`,
+      `"${(c.totalOrders > 0 ? 'Pembeli Aktif' : (c.tier || 'Pelanggan Baru')).replace(/"/g, '""')}"`,
+      c.totalOrders || 0,
+      c.totalSpent || 0
+    ].join(','));
+    downloadCSVFile(`Data_Pelanggan_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    showToast(`Data ${collectors.length} pelanggan (.CSV) berhasil diunduh.`, 'success');
   };
 
   const handleDownloadProductsCSV = () => {
@@ -752,31 +790,22 @@ export default function AdminPage() {
     ];
 
     const rows = products.map(p => {
-      const variantCodes = (p.variants || []).map(v => v.code).join('; ') || (p.variants?.[0]?.code || p.id);
+      const variantCodes = (p.productCodes || []).join('; ') || (p.variants || []).map(v => v.code).join('; ') || String(p.id);
       return [
         `"${p.id}"`,
-        `"${p.variants?.[0]?.code || p.id}"`,
+        `"${p.productCodes?.[0] || p.variants?.[0]?.code || p.id}"`,
         `"${(p.name || '').replace(/"/g, '""')}"`,
         `"${p.category || 'Keramik'}"`,
         p.price || 0,
         p.stock || 0,
         p.rating || 4.9,
-        p.reviewCount || (p.reviews ? p.reviews.length : 0),
+        p.reviews ?? p.reviewCount ?? 0,
         `"${p.badge || 'Koleksi Aktif'}"`,
         `"${variantCodes.replace(/"/g, '""')}"`
       ].join(',');
     });
 
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `Data_Katalog_Produk_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadCSVFile(`Data_Katalog_Produk_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
     showToast('Data Penjualan Produk (.CSV) berhasil diunduh.', 'info');
   };
 
@@ -1130,7 +1159,7 @@ export default function AdminPage() {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <button
-                    onClick={() => showToast(`Data ${adminOrders.length} pesanan siap diekspor.`, 'info')}
+                    onClick={handleDownloadOrdersCSV}
                     className="purpose-action-btn secondary"
                     style={{ textTransform: 'capitalize' }}
                   >
@@ -1853,7 +1882,7 @@ export default function AdminPage() {
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
-                    onClick={() => showToast(`Data ${collectors.length} pelanggan berhasil diekspor ke format CSV.`, 'success')}
+                    onClick={handleDownloadCustomersCSV}
                     className="purpose-action-btn secondary"
                     style={{ textTransform: 'capitalize' }}
                   >
