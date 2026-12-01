@@ -375,44 +375,184 @@ export function ShopProvider({ children }) {
     }
   });
 
-  // Sinkronkan keranjang & wishlist saat akun berganti
+  const DEFAULT_STORE_SETTINGS = {
+    storeName: 'CLAYÉ',
+    address: 'Jl. Sejuta Kenangan',
+    city: 'Palembang',
+    province: 'Sumatera Selatan',
+    postalCode: '30138',
+    phone: '+62 811-2233-4455',
+    email: 'admin@claye.id',
+    openingHours: 'Senin – Sabtu: 08:00 – 19:00 WIB',
+    workshopCapacity: 'Kapasitas Pergudangan & Kurasi 500+ Produk per Bulan',
+    shippingProtection: true,
+    qrisActive: true,
+    bcaActive: true
+  };
+
+  const [storeSettings, setStoreSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('claye_store_settings_v1');
+      if (saved) return { ...DEFAULT_STORE_SETTINGS, ...JSON.parse(saved) };
+    } catch {
+      // ignore
+    }
+    return DEFAULT_STORE_SETTINGS;
+  });
+
   useEffect(() => {
+    try {
+      localStorage.setItem('claye_store_settings_v1', JSON.stringify(storeSettings));
+    } catch {
+      // ignore
+    }
+  }, [storeSettings]);
+
+  const cartHydratedEmailRef = useRef(null);
+  const wishlistHydratedEmailRef = useRef(null);
+  const productsRef = useRef(products);
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+
+  // Sinkronkan keranjang & wishlist saat akun berganti (lokal + Supabase)
+  useEffect(() => {
+    let cancelled = false;
     if (user && user.email) {
+      const emailLower = user.email.toLowerCase();
+      cartHydratedEmailRef.current = null;
+      wishlistHydratedEmailRef.current = null;
+
+      let localCart = [];
+      let localWish = [];
       try {
-        const userCart = localStorage.getItem(`claye_cart_${user.email.toLowerCase()}`);
-        setCart(userCart ? JSON.parse(userCart) : []);
-        const userWish = localStorage.getItem(`claye_wishlist_${user.email.toLowerCase()}`);
-        setWishlist(userWish ? JSON.parse(userWish) : []);
+        const userCart = localStorage.getItem(`claye_cart_${emailLower}`);
+        localCart = userCart ? JSON.parse(userCart) : [];
+        setCart(localCart);
+        const userWish = localStorage.getItem(`claye_wishlist_${emailLower}`);
+        localWish = userWish ? JSON.parse(userWish) : [];
+        setWishlist(localWish);
       } catch (e) {
         console.warn('Gagal memuat keranjang per user:', e);
       }
+
+      const loadCloudUserCartAndWish = async () => {
+        if (!isSupabaseConfigured()) {
+          cartHydratedEmailRef.current = emailLower;
+          wishlistHydratedEmailRef.current = emailLower;
+          return;
+        }
+        try {
+          let dbId = user.dbId;
+          if (!dbId) {
+            const dbUser = await supabaseService.getUserByEmail(emailLower);
+            dbId = dbUser?.dbId;
+          }
+          if (!dbId || cancelled) {
+            cartHydratedEmailRef.current = emailLower;
+            wishlistHydratedEmailRef.current = emailLower;
+            return;
+          }
+
+          const [cloudCartRows, cloudWishIds] = await Promise.all([
+            supabaseService.getCartByUserId(dbId),
+            supabaseService.getWishlistByUserId(dbId)
+          ]);
+
+          if (cancelled) return;
+
+          if (Array.isArray(cloudCartRows) && cloudCartRows.length > 0) {
+            const hydratedCart = cloudCartRows
+              .map(ci => {
+                const prod = productsRef.current.find(p => Number(p.id) === Number(ci.product_id));
+                if (!prod) return null;
+                return {
+                  ...prod,
+                  price: Number(ci.unit_price) || prod.price,
+                  basePrice: prod.price,
+                  quantity: Number(ci.quantity) || 1,
+                  selectedCode: ci.glaze_name || (prod.productCodes?.[0] || null),
+                  selected: ci.custom_stamp !== 'UNSELECTED'
+                };
+              })
+              .filter(Boolean);
+            setCart(hydratedCart);
+          } else if (localCart.length > 0) {
+            await supabaseService.saveCartForUserId(dbId, localCart);
+          }
+
+          if (Array.isArray(cloudWishIds) && cloudWishIds.length > 0) {
+            setWishlist(cloudWishIds);
+          } else if (localWish.length > 0) {
+            await supabaseService.saveWishlistForUserId(dbId, localWish);
+          }
+        } catch (err) {
+          console.warn('Gagal sinkron keranjang/wishlist cloud:', err);
+        } finally {
+          if (!cancelled) {
+            cartHydratedEmailRef.current = emailLower;
+            wishlistHydratedEmailRef.current = emailLower;
+          }
+        }
+      };
+
+      loadCloudUserCartAndWish();
     } else {
+      cartHydratedEmailRef.current = null;
+      wishlistHydratedEmailRef.current = null;
       setCart([]);
       setWishlist([]);
     }
+    return () => { cancelled = true; };
   }, [user?.email]);
 
-  // Simpan perubahan keranjang per akun pengguna
+  // Simpan perubahan keranjang per akun pengguna (lokal + Supabase)
   useEffect(() => {
-    if (user && user.email) {
-      try {
-        localStorage.setItem(`claye_cart_${user.email.toLowerCase()}`, JSON.stringify(cart));
-      } catch (e) {
-        console.warn('Gagal menyimpan keranjang:', e);
-      }
+    if (!user || !user.email) return;
+    const emailLower = user.email.toLowerCase();
+    try {
+      localStorage.setItem(`claye_cart_${emailLower}`, JSON.stringify(cart));
+    } catch (e) {
+      console.warn('Gagal menyimpan keranjang:', e);
     }
-  }, [cart, user?.email]);
 
-  // Simpan perubahan wishlist per akun pengguna
-  useEffect(() => {
-    if (user && user.email) {
-      try {
-        localStorage.setItem(`claye_wishlist_${user.email.toLowerCase()}`, JSON.stringify(wishlist));
-      } catch (e) {
-        console.warn('Gagal menyimpan favorit:', e);
+    if (cartHydratedEmailRef.current !== emailLower || !isSupabaseConfigured()) return;
+    const timer = setTimeout(async () => {
+      let dbId = user.dbId;
+      if (!dbId) {
+        const dbU = await supabaseService.getUserByEmail(emailLower);
+        dbId = dbU?.dbId;
       }
+      if (dbId) {
+        supabaseService.saveCartForUserId(dbId, cart);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [cart, user?.email, user?.dbId]);
+
+  // Simpan perubahan wishlist per akun pengguna (lokal + Supabase)
+  useEffect(() => {
+    if (!user || !user.email) return;
+    const emailLower = user.email.toLowerCase();
+    try {
+      localStorage.setItem(`claye_wishlist_${emailLower}`, JSON.stringify(wishlist));
+    } catch (e) {
+      console.warn('Gagal menyimpan favorit:', e);
     }
-  }, [wishlist, user?.email]);
+
+    if (wishlistHydratedEmailRef.current !== emailLower || !isSupabaseConfigured()) return;
+    const timer = setTimeout(async () => {
+      let dbId = user.dbId;
+      if (!dbId) {
+        const dbU = await supabaseService.getUserByEmail(emailLower);
+        dbId = dbU?.dbId;
+      }
+      if (dbId) {
+        supabaseService.saveWishlistForUserId(dbId, wishlist);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [wishlist, user?.email, user?.dbId]);
 
   const [orders, setOrders] = useState(() => {
     try {
@@ -671,12 +811,30 @@ export function ShopProvider({ children }) {
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState(null);
   const knownOrderIdsRef = useRef(new Set(orders.map(o => o.id)));
+  const isPullingRef = useRef(false);
+  const seededUsersRef = useRef(false);
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   useEffect(() => {
     orders.forEach(o => knownOrderIdsRef.current.add(o.id));
   }, [orders]);
 
-  const formatDbOrder = useCallback((dbo, productList = products) => {
+  // Perbaiki otomatis typo URL Supabase lama di localStorage jika masih tersimpan
+  useEffect(() => {
+    try {
+      const storedUrl = localStorage.getItem('claye_supabase_url');
+      if (storedUrl && storedUrl.includes('nzoqrzdpyhhzxumwrcux')) {
+        localStorage.setItem('claye_supabase_url', storedUrl.replace('nzoqrzdpyhhzxumwrcux', 'nzoqrzdpyhhzxuwmrcux'));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const formatDbOrder = useCallback((dbo, productList = productsRef.current) => {
     let fulfillment = 'Sedang Dikemas';
     if (dbo.fulfillment_status === 'SELESAI') fulfillment = 'Selesai (Terkirim & Lunas)';
     else if (dbo.fulfillment_status === 'DIKIRIM') fulfillment = 'Sedang Diantar';
@@ -686,6 +844,15 @@ export function ShopProvider({ children }) {
     if (dbo.payment_status === 'LUNAS') paymentStatus = 'Lunas';
     else if (dbo.payment_status === 'DIBATALKAN') paymentStatus = 'Dibatalkan';
 
+    let notesMeta = {};
+    if (typeof dbo.customer_notes === 'string' && dbo.customer_notes.trim().startsWith('{')) {
+      try {
+        notesMeta = JSON.parse(dbo.customer_notes);
+      } catch {
+        notesMeta = {};
+      }
+    }
+
     const firstItemName = dbo.order_items?.[0]?.product_name_snapshot;
     const matchedProd = productList.find(p => p.name === firstItemName);
 
@@ -693,7 +860,7 @@ export function ShopProvider({ children }) {
       id: dbo.order_number || `#CLY-2026-${dbo.id}`,
       patron: dbo.recipient_name || 'Pelanggan CLAYÉ',
       initials: (dbo.recipient_name || 'CL').substring(0, 2).toUpperCase(),
-      email: dbo.recipient_phone || 'pelanggan@claye.id',
+      email: notesMeta.email || dbo.recipient_phone || 'pelanggan@claye.id',
       phone: dbo.recipient_phone || '-',
       city: dbo.shipping_city || 'Palembang',
       address: dbo.shipping_address || 'Jl. Sejuta Kenangan',
@@ -709,6 +876,9 @@ export function ShopProvider({ children }) {
         price: oi.unit_price_snapshot
       })) || [],
       total: Number(dbo.total_items_amount) || 0,
+      discount: Number(notesMeta.discount) || 0,
+      couponCode: notesMeta.couponCode || null,
+      cancelReason: notesMeta.cancelReason || null,
       shippingFee: Number(dbo.shipping_fee) || 15000,
       grandTotal: Number(dbo.grand_total) || 0,
       fulfillment,
@@ -718,14 +888,13 @@ export function ShopProvider({ children }) {
       trackingNumber: dbo.tracking_number || dbo.order_number,
       image: matchedProd?.image || '/assets/images/katalog_bowl.jpg'
     };
-  }, [products]);
+  }, []);
 
-  const syncProductsToCloud = useCallback(async (customList = null, silent = false) => {
+  const syncProductsToCloud = useCallback(async (customList = null, silent = true) => {
     if (!isSupabaseConfigured()) {
-      if (!silent) showToast('Database Supabase belum terhubung. Atur Anon Key di Pengaturan Admin.', 'error');
       return { success: false };
     }
-    const sourceList = customList || products;
+    const sourceList = customList || productsRef.current;
     setIsSyncingCloud(true);
     try {
       const prepared = await Promise.all(sourceList.map(p => compressProductImages(p)));
@@ -733,7 +902,7 @@ export function ShopProvider({ children }) {
       if (res.success) {
         setLastCloudSyncAt(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
         if (!silent) {
-          showToast(`Berhasil mempublikasikan ${res.count} produk & galeri foto ke semua perangkat!`, 'success');
+          showToast(`Katalog (${res.count} produk) otomatis tersinkron ke cloud!`, 'success');
         }
       } else if (!silent) {
         showToast(res.message || 'Gagal sinkronisasi katalog ke Supabase.', 'error');
@@ -745,7 +914,7 @@ export function ShopProvider({ children }) {
     } finally {
       setIsSyncingCloud(false);
     }
-  }, [products]);
+  }, []);
 
   const syncProductsFromCloud = useCallback(async (silent = true) => {
     if (!isSupabaseConfigured()) return null;
@@ -767,40 +936,160 @@ export function ShopProvider({ children }) {
     }
   }, []);
 
-  // Sinkronisasi data awal Produk & Pesanan dari Supabase agar konsisten di semua perangkat (HP & Laptop)
-  useEffect(() => {
-    async function initSupabaseData() {
-      if (!isSupabaseConfigured()) return;
-      try {
-        const cloudProducts = await supabaseService.getProducts();
-        if (cloudProducts && cloudProducts.length > 0) {
+  const updateStoreSettings = useCallback((nextSettings) => {
+    setStoreSettings(prev => {
+      const merged = { ...prev, ...nextSettings };
+      if (isSupabaseConfigured()) {
+        supabaseService.updateStoreSettings(merged);
+      }
+      return merged;
+    });
+  }, []);
+
+  // Sinkronisasi menyeluruh otomatis (Produk, Pelanggan/User, Pesanan, Pengaturan Toko) tanpa perlu klik tombol apapun
+  const refreshAllFromSupabase = useCallback(async ({ notifyNewOrders = true } = {}) => {
+    if (!isSupabaseConfigured() || isPullingRef.current) return;
+    isPullingRef.current = true;
+    try {
+      // 1. Sinkronisasi Produk & Galeri Foto
+      const cloudProducts = await supabaseService.getProducts();
+      const currentLocalProducts = productsRef.current;
+
+      if (cloudProducts && cloudProducts.length > 0) {
+        const cloudMap = new Map(cloudProducts.map(cp => [cp.id, cp]));
+        const hasUnsyncedLocalUploads = currentLocalProducts.some(lp => {
+          const cp = cloudMap.get(lp.id);
+          return hasUploadedDataImage(lp) && (!cp || !hasUploadedDataImage(cp));
+        });
+
+        if (hasUnsyncedLocalUploads) {
+          await syncProductsToCloud(currentLocalProducts, true);
+        } else {
           const merged = mergeCloudProductsList(cloudProducts);
-          if (merged) setProducts(merged);
-        } else if (cloudProducts && cloudProducts.length === 0) {
-          // Jika cloud belum punya katalog __claye_v2, dan perangkat ini punya foto upload admin, otomatis unggah ke cloud
-          const hasLocalUploads = products.some(p => hasUploadedDataImage(p) || p.isAdminEdited);
-          if (hasLocalUploads) {
-            await syncProductsToCloud(products, true);
+          if (merged && JSON.stringify(merged.map(p => ({ id: p.id, name: p.name, price: p.price, stock: p.stock, image: p.image, thumbnails: p.thumbnails, productCodes: p.productCodes }))) !==
+              JSON.stringify(currentLocalProducts.map(p => ({ id: p.id, name: p.name, price: p.price, stock: p.stock, image: p.image, thumbnails: p.thumbnails, productCodes: p.productCodes })))) {
+            setProducts(merged);
+          }
+        }
+      } else if (cloudProducts && cloudProducts.length === 0) {
+        const shouldAutoPush =
+          currentLocalProducts.some(p => hasUploadedDataImage(p) || p.isAdminEdited) ||
+          userRef.current?.role === 'admin';
+        if (shouldAutoPush) {
+          await syncProductsToCloud(currentLocalProducts, true);
+        }
+      }
+
+      // 2. Sinkronisasi Daftar Pelanggan & Profil
+      const dbUsers = await supabaseService.getUsers();
+      if (Array.isArray(dbUsers)) {
+        if (!seededUsersRef.current) {
+          seededUsersRef.current = true;
+          const dbEmails = new Set(dbUsers.map(u => u.email.toLowerCase()));
+          for (const seedU of INITIAL_REGISTERED_USERS) {
+            if (!dbEmails.has(seedU.email.toLowerCase())) {
+              await supabaseService.upsertUser(seedU);
+            }
           }
         }
 
-        const dbOrders = await supabaseService.getOrders();
-        if (dbOrders && dbOrders.length > 0) {
-          const formatted = dbOrders.map(dbo => formatDbOrder(dbo));
-          setOrders(prev => {
-            const existingIds = new Set(prev.map(o => o.id));
-            const newFromDb = formatted.filter(o => !existingIds.has(o.id));
-            if (newFromDb.length === 0) return prev;
-            return [...newFromDb, ...prev];
+        setRegisteredUsers(prev => {
+          const byEmail = new Map();
+          prev.forEach(u => byEmail.set(u.email.toLowerCase(), u));
+          dbUsers.forEach(du => {
+            if (du.role === 'admin') return;
+            const prevU = byEmail.get(du.email.toLowerCase()) || {};
+            byEmail.set(du.email.toLowerCase(), { ...prevU, ...du });
           });
+          return Array.from(byEmail.values());
+        });
+
+        const curUser = userRef.current;
+        if (curUser && curUser.email) {
+          const matchedCloudUser = dbUsers.find(du => du.email.toLowerCase() === curUser.email.toLowerCase());
+          if (matchedCloudUser && matchedCloudUser.dbId && !curUser.dbId) {
+            setUser(prev => prev ? { ...prev, dbId: matchedCloudUser.dbId } : prev);
+          }
         }
-      } catch (err) {
-        console.warn('Inisialisasi Supabase menggunakan fallback lokal:', err);
       }
+
+      // 3. Sinkronisasi Pesanan 2-Arah + Notifikasi Admin Real-Time
+      const dbOrders = await supabaseService.getOrders();
+      if (Array.isArray(dbOrders) && dbOrders.length > 0) {
+        const formatted = dbOrders.map(dbo => formatDbOrder(dbo, productsRef.current));
+        const brandNewOrders = formatted.filter(o => !knownOrderIdsRef.current.has(o.id));
+        brandNewOrders.forEach(o => knownOrderIdsRef.current.add(o.id));
+
+        setOrders(prev => {
+          const dbById = new Map(formatted.map(o => [o.id, o]));
+          const preservedLocalOnly = prev.filter(o => !dbById.has(o.id));
+          return [...formatted, ...preservedLocalOnly];
+        });
+
+        if (notifyNewOrders && brandNewOrders.length > 0 && userRef.current?.role === 'admin') {
+          brandNewOrders.forEach(no => addAdminNotification(no));
+        }
+      }
+
+      // 4. Sinkronisasi Pengaturan Toko
+      const dbSettings = await supabaseService.getStoreSettings();
+      if (dbSettings) {
+        setStoreSettings(prev => ({
+          ...prev,
+          storeName: dbSettings.store_name || prev.storeName,
+          address: dbSettings.address || prev.address,
+          city: dbSettings.city || prev.city,
+          province: dbSettings.province || prev.province,
+          postalCode: dbSettings.postal_code || prev.postalCode,
+          phone: dbSettings.phone || prev.phone,
+          email: dbSettings.email || prev.email,
+          openingHours: dbSettings.opening_hours || prev.openingHours,
+          qrisActive: dbSettings.qris_active ?? prev.qrisActive,
+          bcaActive: dbSettings.bca_va_active ?? prev.bcaActive,
+          shippingProtection: dbSettings.shipping_protection ?? prev.shippingProtection
+        }));
+      }
+
+      setLastCloudSyncAt(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+    } catch (err) {
+      console.warn('Auto-sync Supabase warning:', err);
+    } finally {
+      isPullingRef.current = false;
     }
-    initSupabaseData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [formatDbOrder, syncProductsToCloud]);
+
+  // Auto-sync saat pertama buka, via Supabase Realtime, polling 8 detik, dan saat kembali ke tab browser
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+
+    refreshAllFromSupabase({ notifyNewOrders: false });
+
+    const unsubscribe = supabaseService.subscribeToStoreChanges({
+      onProductsChange: () => refreshAllFromSupabase({ notifyNewOrders: false }),
+      onOrdersChange: () => refreshAllFromSupabase({ notifyNewOrders: true }),
+      onUsersChange: () => refreshAllFromSupabase({ notifyNewOrders: false }),
+      onSettingsChange: () => refreshAllFromSupabase({ notifyNewOrders: false })
+    });
+
+    const interval = setInterval(() => {
+      refreshAllFromSupabase({ notifyNewOrders: true });
+    }, 8000);
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAllFromSupabase({ notifyNewOrders: true });
+      }
+    };
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
+  }, [refreshAllFromSupabase]);
 
   const navigate = (path) => {
     window.location.hash = path;
@@ -904,7 +1193,7 @@ export function ShopProvider({ children }) {
   const cartTotal = selectedCartTotal;
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const login = (email, password) => {
+  const login = async (email, password) => {
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanPass = (password || '').trim();
 
@@ -928,8 +1217,16 @@ export function ShopProvider({ children }) {
       }
     }
 
-    // 2. Verifikasi Akun Pelanggan (Hanya yang sudah terdaftar di registry)
-    const foundUser = registeredUsers.find(u => u.email.toLowerCase() === cleanEmail);
+    // 2. Verifikasi Akun Pelanggan (cek lokal lalu fallback langsung ke Supabase jika baru daftar di perangkat lain)
+    let foundUser = registeredUsers.find(u => u.email.toLowerCase() === cleanEmail);
+    if (!foundUser && isSupabaseConfigured()) {
+      const cloudUser = await supabaseService.getUserByEmail(cleanEmail);
+      if (cloudUser && cloudUser.role !== 'admin') {
+        foundUser = cloudUser;
+        setRegisteredUsers(prev => prev.some(u => u.email.toLowerCase() === cleanEmail) ? prev : [...prev, cloudUser]);
+      }
+    }
+
     if (!foundUser) {
       showToast('Akun belum terdaftar. Silakan daftar terlebih dahulu.', 'error');
       return {
@@ -954,13 +1251,12 @@ export function ShopProvider({ children }) {
     return { success: true };
   };
 
-  const register = (registerData) => {
+  const register = async (registerData) => {
     const cleanEmail = (registerData.email || '').trim().toLowerCase();
     const cleanPass = (registerData.password || '').trim();
     const fullName = (registerData.fullName || '').trim();
     const phone = (registerData.phone || '').trim();
 
-    // Validasi format email asli
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(cleanEmail)) {
       showToast('Format email tidak valid. Gunakan alamat email aktif yang benar.', 'error');
@@ -972,8 +1268,12 @@ export function ShopProvider({ children }) {
       return { success: false, message: 'Alamat email admin@claye.id khusus untuk akun Administrator.' };
     }
 
-    // Cek apakah email sudah terdaftar sebelumnya
-    const isExisting = registeredUsers.some(u => u.email.toLowerCase() === cleanEmail);
+    let isExisting = registeredUsers.some(u => u.email.toLowerCase() === cleanEmail);
+    if (!isExisting && isSupabaseConfigured()) {
+      const cloudCheck = await supabaseService.getUserByEmail(cleanEmail);
+      if (cloudCheck) isExisting = true;
+    }
+
     if (isExisting) {
       showToast('Email ini sudah pernah didaftarkan. Silakan langsung masuk.', 'error');
       return { success: false, message: 'Email sudah terdaftar. Silakan langsung masuk melalui tab "Masuk".' };
@@ -1001,9 +1301,13 @@ export function ShopProvider({ children }) {
       cohort: 'Pelanggan Baru'
     };
 
+    if (isSupabaseConfigured()) {
+      const savedCloud = await supabaseService.upsertUser(newUser);
+      if (savedCloud?.dbId) newUser.dbId = savedCloud.dbId;
+    }
+
     setRegisteredUsers(prev => [...prev, newUser]);
 
-    // Kosongkan keranjang & favorit untuk akun baru ini (kondisi bersih / fresh awal mula)
     try {
       localStorage.removeItem(`claye_cart_${cleanEmail}`);
       localStorage.removeItem(`claye_wishlist_${cleanEmail}`);
@@ -1011,7 +1315,6 @@ export function ShopProvider({ children }) {
       // ignore
     }
 
-    // Sesuai permintaan: setelah daftar JANGAN langsung login, balik ke tab login
     showToast('Pendaftaran akun berhasil! Silakan masuk menggunakan email dan kata sandi Anda.', 'success');
     return {
       success: true,
@@ -1030,15 +1333,21 @@ export function ShopProvider({ children }) {
   };
 
   const updateProfile = (updatedFields) => {
-    setUser(prev => {
-      const updated = { ...prev, ...updatedFields };
-      localStorage.setItem('claye_user_active_v9', JSON.stringify(updated));
-      return updated;
-    });
-    // Update juga di registeredUsers jika itu pelanggan
-    setRegisteredUsers(prev =>
-      prev.map(u => u.email.toLowerCase() === user.email.toLowerCase() ? { ...u, ...updatedFields } : u)
-    );
+    const updatedUser = user ? { ...user, ...updatedFields } : updatedFields;
+    setUser(updatedUser);
+    try {
+      localStorage.setItem('claye_user_active_v9', JSON.stringify(updatedUser));
+    } catch {
+      // ignore
+    }
+    if (user?.email) {
+      setRegisteredUsers(prev =>
+        prev.map(u => u.email.toLowerCase() === user.email.toLowerCase() ? { ...u, ...updatedFields } : u)
+      );
+      if (isSupabaseConfigured() && user.role !== 'admin') {
+        supabaseService.upsertUser(updatedUser);
+      }
+    }
     showToast('Data akun berhasil diperbarui.', 'success');
   };
 
@@ -1334,112 +1643,62 @@ export function ShopProvider({ children }) {
   };
 
   const updateOrderFulfillment = (orderId, newStatus) => {
-    let targetOrder = null;
+    const existing = orders.find(o => o.id === orderId);
+    const nextPayment = newStatus.startsWith('Selesai')
+      ? 'Lunas'
+      : newStatus === 'Dibatalkan'
+        ? 'Dibatalkan'
+        : (existing?.paymentMethod?.includes('COD') ? 'Menunggu Pembayaran' : existing?.paymentStatus);
+
     setOrders(prev =>
-      prev.map(ord => {
-        if (ord.id === orderId) {
-          const updated = { ...ord, fulfillment: newStatus };
-          if (newStatus.startsWith('Selesai')) {
-            updated.paymentStatus = 'Lunas';
-          } else if (newStatus === 'Dibatalkan') {
-            updated.paymentStatus = 'Dibatalkan';
-          } else if (ord.paymentMethod && ord.paymentMethod.includes('COD')) {
-            updated.paymentStatus = 'Menunggu Pembayaran';
-          }
-          targetOrder = updated;
-          return updated;
-        }
-        return ord;
-      })
+      prev.map(ord => ord.id === orderId ? { ...ord, fulfillment: newStatus, paymentStatus: nextPayment } : ord)
     );
-    if (isSupabaseConfigured() && targetOrder) {
-      supabaseService.updateOrderStatus(orderId, targetOrder.fulfillment, targetOrder.paymentStatus);
+    if (isSupabaseConfigured()) {
+      supabaseService.updateOrderStatus(orderId, newStatus, nextPayment);
     }
     showToast(`Status pengiriman ${orderId} diubah menjadi "${newStatus}".`, 'success');
   };
 
   const cancelOrder = (orderId, reason = 'Dibatalkan oleh pelanggan') => {
     setOrders(prev =>
-      prev.map(ord => {
-        if (ord.id === orderId) {
-          return {
-            ...ord,
-            fulfillment: 'Dibatalkan',
-            paymentStatus: 'Dibatalkan',
-            cancelReason: reason
-          };
-        }
-        return ord;
-      })
+      prev.map(ord =>
+        ord.id === orderId
+          ? { ...ord, fulfillment: 'Dibatalkan', paymentStatus: 'Dibatalkan', cancelReason: reason }
+          : ord
+      )
     );
     if (isSupabaseConfigured()) {
-      supabaseService.updateOrderStatus(orderId, 'Dibatalkan', 'Dibatalkan');
+      supabaseService.updateOrderStatus(orderId, 'Dibatalkan', 'Dibatalkan', reason);
     }
     showToast(`Pesanan ${orderId} berhasil dibatalkan.`, 'info');
   };
 
   const updateOrderPayment = (orderId, newPaymentStatus, newPaymentMethod = null) => {
-    let targetOrder = null;
+    const existing = orders.find(o => o.id === orderId);
+    const nextFulfillment = newPaymentStatus === 'Lunas' ? 'Sedang Dikemas' : (existing?.fulfillment || 'Sedang Dikemas');
+
     setOrders(prev =>
-      prev.map(ord => {
-        if (ord.id === orderId) {
-          const updated = {
-            ...ord,
-            paymentStatus: newPaymentStatus,
-            paymentMethod: newPaymentMethod || ord.paymentMethod,
-            fulfillment: newPaymentStatus === 'Lunas' ? 'Sedang Dikemas' : ord.fulfillment
-          };
-          targetOrder = updated;
-          return updated;
-        }
-        return ord;
-      })
+      prev.map(ord =>
+        ord.id === orderId
+          ? {
+              ...ord,
+              paymentStatus: newPaymentStatus,
+              paymentMethod: newPaymentMethod || ord.paymentMethod,
+              fulfillment: nextFulfillment
+            }
+          : ord
+      )
     );
-    if (isSupabaseConfigured() && targetOrder) {
-      supabaseService.updateOrderStatus(orderId, targetOrder.fulfillment, targetOrder.paymentStatus);
+    if (isSupabaseConfigured()) {
+      supabaseService.updateOrderStatus(orderId, nextFulfillment, newPaymentStatus);
     }
     showToast(`Status pembayaran ${orderId} berhasil diperbarui: ${newPaymentStatus}.`, 'success');
   };
 
   const syncOrders = async (silent = false) => {
-    if (isSupabaseConfigured()) {
-      try {
-        const dbOrders = await supabaseService.getOrders();
-        if (dbOrders && dbOrders.length > 0) {
-          const formatted = dbOrders.map(dbo => formatDbOrder(dbo));
-          const brandNewOrders = formatted.filter(o => !knownOrderIdsRef.current.has(o.id));
-          brandNewOrders.forEach(o => knownOrderIdsRef.current.add(o.id));
-
-          setOrders(prev => {
-            const existingIds = new Set(prev.map(o => o.id));
-            const newFromDb = formatted.filter(o => !existingIds.has(o.id));
-            return newFromDb.length > 0 ? [...newFromDb, ...prev] : prev;
-          });
-
-          if (brandNewOrders.length > 0 && user?.role === 'admin') {
-            brandNewOrders.forEach(no => addAdminNotification(no));
-          }
-
-          if (!silent) showToast('Data pesanan berhasil disinkronisasi dari database.', 'success');
-          return;
-        }
-      } catch (err) {
-        console.warn('Gagal sinkronisasi pesanan dari Supabase:', err);
-      }
-    }
-    if (!silent) showToast('Data pesanan telah diperbarui.', 'success');
+    await refreshAllFromSupabase({ notifyNewOrders: true });
+    if (!silent) showToast('Data pesanan telah diperbarui dari database.', 'success');
   };
-
-  // Polling otomatis pesanan baru dari Supabase setiap 15 detik saat Admin aktif
-  useEffect(() => {
-    if (!user || user.role !== 'admin' || !isSupabaseConfigured()) return;
-    const pollOrders = async () => {
-      await syncOrders(true);
-    };
-    const interval = setInterval(pollOrders, 15000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.role, formatDbOrder]);
 
   const addProduct = (newProd) => {
     const id = products.length > 0 ? Math.max(...products.map(p => p.id)) + 1 : 1;
@@ -1488,15 +1747,13 @@ export function ShopProvider({ children }) {
   };
 
   const updateProduct = (id, updatedFields) => {
-    let updatedProductObj = null;
-    setProducts(prev => prev.map(p => {
-      if (p.id === id) {
-        updatedProductObj = { ...p, ...updatedFields, isAdminEdited: true };
-        return updatedProductObj;
-      }
-      return p;
-    }));
-    showToast(`Data karya "${updatedFields.name || 'keramik'}" berhasil diperbarui.`, 'success');
+    const existing = products.find(p => p.id === id);
+    const updatedProductObj = existing
+      ? { ...existing, ...updatedFields, isAdminEdited: true, updatedAt: Date.now() }
+      : null;
+
+    setProducts(prev => prev.map(p => (p.id === id && updatedProductObj) ? updatedProductObj : p));
+    showToast(`Data karya "${updatedFields.name || 'keramik'}" berhasil diperbarui & disinkronkan.`, 'success');
 
     if (isSupabaseConfigured() && updatedProductObj) {
       compressProductImages(updatedProductObj)
@@ -1590,6 +1847,8 @@ export function ShopProvider({ children }) {
       applyCoupon,
       removeCoupon,
       registeredUsers,
+      storeSettings,
+      updateStoreSettings,
       isSupabaseConfigured,
       addresses,
       saveAddress,

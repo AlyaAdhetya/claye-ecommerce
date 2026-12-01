@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
+import { supabase, getClient, isSupabaseConfigured } from '../lib/supabaseClient';
 
 /**
  * Helper untuk encode/decode galeri multi-foto & metadata produk ke kolom image_url (TEXT)
@@ -9,7 +9,6 @@ function encodeProductMedia(product) {
   const rawThumbs = Array.isArray(product.thumbnails) && product.thumbnails.length > 0
     ? product.thumbnails
     : [safeImage];
-  // Pastikan foto utama selalu ada di galeri thumbnails dan tidak duplikat
   const uniqueThumbs = [safeImage, ...rawThumbs.filter(t => t && t !== safeImage)];
 
   return JSON.stringify({
@@ -22,7 +21,8 @@ function encodeProductMedia(product) {
     imageScale: Number(product.imageScale) || 100,
     batchInfo: product.batchInfo || '',
     editionInfo: product.editionInfo || '',
-    oldPrice: product.oldPrice ?? null
+    oldPrice: product.oldPrice ?? null,
+    updatedAt: product.updatedAt || Date.now()
   });
 }
 
@@ -40,7 +40,7 @@ function decodeProductRow(row) {
     }
   }
 
-  // Abaikan row lama dari seed.sql dummy jika belum pernah disinkronkan oleh Admin CLAYÉ v2
+  // Abaikan row lama dummy dari seed awal yang belum ditandai __claye_v2
   if (!media) return null;
 
   const primaryImage = media.image || '/assets/images/katalog_bowl.jpg';
@@ -65,18 +65,51 @@ function decodeProductRow(row) {
     imageScale: media.imageScale || 100,
     batchInfo: media.batchInfo || undefined,
     editionInfo: media.editionInfo || undefined,
+    updatedAt: media.updatedAt || Date.now(),
+    isAdminEdited: true,
     __fromCloud: true
   };
 }
 
+function decodeDbUser(row) {
+  if (!row) return null;
+  const fullName = row.full_name || 'Pelanggan';
+  const rawCity = row.city || 'Kota Palembang';
+  let city = rawCity;
+  let kecamatan = 'Ilir Barat I';
+  if (rawCity.includes(' • ')) {
+    const parts = rawCity.split(' • ');
+    city = parts[0] || 'Kota Palembang';
+    kecamatan = parts[1] || 'Ilir Barat I';
+  }
+  return {
+    dbId: Number(row.id),
+    role: row.role || 'customer',
+    roleName: row.role === 'admin' ? 'Admin' : 'Pelanggan',
+    name: fullName.split(' ')[0] || 'Pelanggan',
+    fullName,
+    email: (row.email || '').toLowerCase(),
+    password: row.password_hash || 'claye123',
+    phone: row.phone || '-',
+    address: row.address || '',
+    kecamatan,
+    city,
+    province: row.province || 'Sumatera Selatan',
+    postalCode: row.postal_code || '30138',
+    country: row.country || 'Indonesia',
+    patronSince: String(row.patron_since || '2026'),
+    cohort: row.patron_tier || 'Pelanggan Baru'
+  };
+}
+
 /**
- * Service Layer untuk interaksi React dengan PostgreSQL / Supabase
+ * Service Layer lengkap untuk sinkronisasi otomatis seluruh modul website ke Supabase
  */
 export const supabaseService = {
   // 0. Tes Koneksi Supabase
   async testConnection() {
     if (!isSupabaseConfigured() || !supabase) {
-      return { success: false, message: 'Supabase belum dikonfigurasi (URL / Anon Key kosong).' };
+      return { success: false, message: 'Supabase belum dikonfigurasi.' };
     }
     try {
       const { data, error } = await supabase.from('products').select('id').limit(1);
@@ -87,7 +120,7 @@ export const supabaseService = {
     }
   },
 
-  // 1. Ambil Semua Produk Kurasi yang sudah dipublikasikan Admin
+  // ── 1. PRODUK & GALERI MULTI-FOTO ──
   async getProducts() {
     if (!isSupabaseConfigured() || !supabase) return null;
     try {
@@ -99,15 +132,13 @@ export const supabaseService = {
       if (error) throw error;
       if (!Array.isArray(data)) return null;
 
-      const decoded = data.map(decodeProductRow).filter(Boolean);
-      return decoded;
+      return data.map(decodeProductRow).filter(Boolean);
     } catch (err) {
       console.warn('Supabase getProducts warning:', err.message);
       return null;
     }
   },
 
-  // 2. Simpan / Update Satu Produk beserta Galeri Multi-Foto ke Supabase
   async upsertProduct(productData) {
     if (!isSupabaseConfigured() || !supabase || !productData) return null;
     try {
@@ -137,12 +168,10 @@ export const supabaseService = {
     }
   },
 
-  // 2b. Alias addProduct untuk kompatibilitas
   async addProduct(productData) {
     return this.upsertProduct(productData);
   },
 
-  // 2c. Sinkronkan Seluruh Katalog Produk & Foto dari Admin ke Supabase (Single Source of Truth)
   async syncAllProducts(productsList) {
     if (!isSupabaseConfigured() || !supabase || !Array.isArray(productsList)) {
       return { success: false, message: 'Supabase belum terhubung.' };
@@ -150,14 +179,12 @@ export const supabaseService = {
     try {
       const validIds = productsList.map(p => Number(p.id)).filter(id => !isNaN(id));
 
-      // Upsert satu per satu agar payload foto tidak melebihi batas request tunggal
       let syncedCount = 0;
       for (const prod of productsList) {
         const res = await this.upsertProduct(prod);
         if (res) syncedCount++;
       }
 
-      // Bersihkan produk lama di DB yang sudah tidak ada di daftar katalog Admin (misal sisa seed dummy)
       const { data: existingRows } = await supabase.from('products').select('id');
       if (Array.isArray(existingRows)) {
         const staleIds = existingRows
@@ -169,7 +196,7 @@ export const supabaseService = {
       }
 
       if (syncedCount === 0 && productsList.length > 0) {
-        return { success: false, message: 'Gagal mengunggah produk ke Supabase. Periksa RLS policy tabel products.' };
+        return { success: false, message: 'Gagal mengunggah produk ke Supabase.' };
       }
 
       return { success: true, count: syncedCount };
@@ -179,7 +206,6 @@ export const supabaseService = {
     }
   },
 
-  // 2d. Hapus Produk dari Supabase
   async deleteProduct(productId) {
     if (!isSupabaseConfigured() || !supabase) return null;
     try {
@@ -195,7 +221,6 @@ export const supabaseService = {
     }
   },
 
-  // 3. Update Stok Produk
   async updateStock(productId, newStock) {
     if (!isSupabaseConfigured() || !supabase) return null;
     try {
@@ -214,10 +239,89 @@ export const supabaseService = {
     }
   },
 
-  // 4. Simpan Transaksi Pesanan Baru dari Pelanggan
+  // ── 2. PENGGUNA / AKUN PELANGGAN & PROFIL ──
+  async getUsers() {
+    if (!isSupabaseConfigured() || !supabase) return null;
+    try {
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .order('id', { ascending: true });
+      if (error) throw error;
+      return (data || []).map(decodeDbUser).filter(Boolean);
+    } catch (err) {
+      console.warn('Supabase getUsers warning:', err.message);
+      return null;
+    }
+  },
+
+  async getUserByEmail(email) {
+    if (!isSupabaseConfigured() || !supabase || !email) return null;
+    try {
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .eq('email', email.trim().toLowerCase())
+        .maybeSingle();
+      if (error) throw error;
+      return data ? decodeDbUser(data) : null;
+    } catch (err) {
+      console.warn('Supabase getUserByEmail warning:', err.message);
+      return null;
+    }
+  },
+
+  async upsertUser(userObj) {
+    if (!isSupabaseConfigured() || !supabase || !userObj?.email) return null;
+    try {
+      const cleanEmail = userObj.email.trim().toLowerCase();
+      const cityVal = userObj.kecamatan
+        ? `Kota Palembang • ${userObj.kecamatan}`
+        : (userObj.city || 'Kota Palembang');
+
+      const payload = {
+        email: cleanEmail,
+        password_hash: userObj.password || 'claye123',
+        full_name: String(userObj.fullName || userObj.name || 'Pelanggan CLAYÉ').slice(0, 100),
+        phone: String(userObj.phone || '-').slice(0, 25),
+        address: userObj.address || 'Jl. Sejuta Kenangan, Palembang',
+        city: cityVal.slice(0, 60),
+        province: String(userObj.province || 'Sumatera Selatan').slice(0, 60),
+        postal_code: String(userObj.postalCode || '30138').slice(0, 10),
+        country: 'Indonesia',
+        role: userObj.role === 'admin' ? 'admin' : 'customer',
+        patron_tier: String(userObj.cohort || 'Pelanggan Baru').slice(0, 40),
+        patron_since: parseInt(userObj.patronSince) || 2026,
+        updated_at: new Date().toISOString()
+      };
+
+      const { data, error } = await supabase
+        .from('users')
+        .upsert([payload], { onConflict: 'email' })
+        .select()
+        .single();
+
+      if (error) throw error;
+      return decodeDbUser(data);
+    } catch (err) {
+      console.warn('Supabase upsertUser warning:', err.message);
+      return null;
+    }
+  },
+
+  // ── 3. PESANAN & TRANSAKSI (2-ARAH PELANGGAN <-> ADMIN) ──
   async createOrder(orderData, items) {
     if (!isSupabaseConfigured() || !supabase) return null;
     try {
+      // Cari user_id nyata di Supabase agar relasi akun tetap terhubung lintas perangkat
+      let resolvedUserId = orderData.userId || 1;
+      if (orderData.email) {
+        const dbUser = await this.getUserByEmail(orderData.email);
+        if (dbUser?.dbId) {
+          resolvedUserId = dbUser.dbId;
+        }
+      }
+
       let dbPaymentStatus = 'MENUNGGU_PEMBAYARAN';
       const pLower = (orderData.paymentStatus || '').toLowerCase();
       if (pLower.includes('lunas')) {
@@ -243,11 +347,18 @@ export const supabaseService = {
       const shippingAddress = orderData.address || orderData.shippingAddress || 'Kota Palembang';
       const city = orderData.city || 'Palembang';
 
+      const metaNotes = JSON.stringify({
+        email: orderData.email || null,
+        discount: orderData.discount || 0,
+        couponCode: orderData.couponCode || null,
+        cancelReason: orderData.cancelReason || null
+      });
+
       const { data: order, error: orderErr } = await supabase
         .from('orders')
         .insert([{
           order_number: orderData.id || `CLY-COD-${Math.floor(10000 + Math.random() * 90000)}-PLM`,
-          user_id: orderData.userId || 1,
+          user_id: resolvedUserId,
           total_items_amount: orderData.total,
           shipping_fee: orderData.shippingFee || 8000,
           grand_total: orderData.grandTotal || (orderData.total + (orderData.shippingFee || 8000)),
@@ -260,15 +371,13 @@ export const supabaseService = {
           recipient_phone: recipientPhone,
           shipping_address: shippingAddress,
           shipping_city: city,
-          shipping_postal_code: orderData.postalCode || '30138'
+          shipping_postal_code: orderData.postalCode || '30138',
+          customer_notes: metaNotes
         }])
         .select()
         .single();
 
-      if (orderErr) {
-        console.warn('Supabase insert orders gagal:', orderErr.message);
-        throw orderErr;
-      }
+      if (orderErr) throw orderErr;
 
       if (items && items.length > 0 && order) {
         const orderItemsPayload = items.map(item => ({
@@ -292,8 +401,7 @@ export const supabaseService = {
     }
   },
 
-  // 4b. Update Status Pesanan di Supabase
-  async updateOrderStatus(orderNumber, fulfillmentLabel, paymentLabel) {
+  async updateOrderStatus(orderNumber, fulfillmentLabel, paymentLabel, cancelReason = null) {
     if (!isSupabaseConfigured() || !supabase || !orderNumber) return null;
     try {
       const fLower = (fulfillmentLabel || '').toLowerCase();
@@ -307,13 +415,32 @@ export const supabaseService = {
       if (pLower.includes('lunas')) dbPayment = 'LUNAS';
       else if (pLower.includes('batal')) dbPayment = 'DIBATALKAN';
 
+      const updateFields = {
+        fulfillment_status: dbFulfillment,
+        payment_status: dbPayment,
+        updated_at: new Date().toISOString()
+      };
+
+      if (cancelReason) {
+        const { data: existing } = await supabase
+          .from('orders')
+          .select('customer_notes')
+          .eq('order_number', orderNumber)
+          .maybeSingle();
+        let notesObj = {};
+        try {
+          if (existing?.customer_notes?.startsWith('{')) {
+            notesObj = JSON.parse(existing.customer_notes);
+          }
+        } catch {
+          notesObj = {};
+        }
+        updateFields.customer_notes = JSON.stringify({ ...notesObj, cancelReason });
+      }
+
       const { error } = await supabase
         .from('orders')
-        .update({
-          fulfillment_status: dbFulfillment,
-          payment_status: dbPayment,
-          updated_at: new Date().toISOString()
-        })
+        .update(updateFields)
         .eq('order_number', orderNumber);
 
       if (error) throw error;
@@ -324,7 +451,6 @@ export const supabaseService = {
     }
   },
 
-  // 5. Ambil Semua Pesanan (Terintegrasi Admin & Pelanggan)
   async getOrders() {
     if (!isSupabaseConfigured() || !supabase) return null;
     try {
@@ -344,7 +470,92 @@ export const supabaseService = {
     }
   },
 
-  // 6. Ambil Pengaturan Toko (CLAYÉ Palembang)
+  // ── 4. KERANJANG BELANJA PER USER (CARTS & CART_ITEMS) ──
+  async getCartByUserId(userId) {
+    if (!isSupabaseConfigured() || !supabase || !userId) return null;
+    try {
+      const { data: cartRow, error } = await supabase
+        .from('carts')
+        .select(`
+          id,
+          cart_items (*)
+        `)
+        .eq('user_id', Number(userId))
+        .maybeSingle();
+      if (error) throw error;
+      return cartRow?.cart_items || [];
+    } catch (err) {
+      console.warn('Supabase getCartByUserId warning:', err.message);
+      return null;
+    }
+  },
+
+  async saveCartForUserId(userId, cartItems) {
+    if (!isSupabaseConfigured() || !supabase || !userId) return null;
+    try {
+      const { data: cartRow, error: cartErr } = await supabase
+        .from('carts')
+        .upsert([{ user_id: Number(userId), updated_at: new Date().toISOString() }], { onConflict: 'user_id' })
+        .select('id')
+        .single();
+      if (cartErr || !cartRow) throw cartErr;
+
+      await supabase.from('cart_items').delete().eq('cart_id', cartRow.id);
+
+      if (Array.isArray(cartItems) && cartItems.length > 0) {
+        const rows = cartItems.map(item => ({
+          cart_id: cartRow.id,
+          product_id: Number(item.id),
+          glaze_name: item.selectedCode || null,
+          custom_stamp: item.selected === false ? 'UNSELECTED' : null,
+          quantity: Math.max(1, Number(item.quantity) || 1),
+          unit_price: Number(item.price) || 0
+        }));
+        await supabase.from('cart_items').insert(rows);
+      }
+      return true;
+    } catch (err) {
+      console.warn('Supabase saveCartForUserId warning:', err.message);
+      return null;
+    }
+  },
+
+  // ── 5. WISHLIST PER USER ──
+  async getWishlistByUserId(userId) {
+    if (!isSupabaseConfigured() || !supabase || !userId) return null;
+    try {
+      const { data, error } = await supabase
+        .from('wishlists')
+        .select('product_id')
+        .eq('user_id', Number(userId));
+      if (error) throw error;
+      return (data || []).map(r => Number(r.product_id));
+    } catch (err) {
+      console.warn('Supabase getWishlistByUserId warning:', err.message);
+      return null;
+    }
+  },
+
+  async saveWishlistForUserId(userId, productIds) {
+    if (!isSupabaseConfigured() || !supabase || !userId) return null;
+    try {
+      await supabase.from('wishlists').delete().eq('user_id', Number(userId));
+      if (Array.isArray(productIds) && productIds.length > 0) {
+        const uniqueIds = [...new Set(productIds.map(id => Number(id)).filter(n => !isNaN(n)))];
+        if (uniqueIds.length > 0) {
+          await supabase.from('wishlists').insert(
+            uniqueIds.map(pid => ({ user_id: Number(userId), product_id: pid }))
+          );
+        }
+      }
+      return true;
+    } catch (err) {
+      console.warn('Supabase saveWishlistForUserId warning:', err.message);
+      return null;
+    }
+  },
+
+  // ── 6. PENGATURAN TOKO (STORE_SETTINGS) ──
   async getStoreSettings() {
     if (!isSupabaseConfigured() || !supabase) return null;
     try {
@@ -362,13 +573,27 @@ export const supabaseService = {
     }
   },
 
-  // 7. Perbarui Pengaturan Toko
   async updateStoreSettings(settings) {
     if (!isSupabaseConfigured() || !supabase) return null;
     try {
+      const payload = {
+        store_name: settings.storeName || settings.store_name || 'CLAYÉ',
+        address: settings.address || 'Jl. Sejuta Kenangan',
+        city: settings.city || 'Palembang',
+        province: settings.province || 'Sumatera Selatan',
+        postal_code: settings.postalCode || settings.postal_code || '30138',
+        phone: settings.phone || '+62 811-2233-4455',
+        email: settings.email || 'admin@claye.id',
+        opening_hours: settings.openingHours || settings.opening_hours || 'Senin – Sabtu: 08:00 – 19:00 WIB',
+        qris_active: settings.qrisActive ?? settings.qris_active ?? true,
+        bca_va_active: settings.bcaActive ?? settings.bca_va_active ?? true,
+        shipping_protection: settings.shippingProtection ?? settings.shipping_protection ?? true,
+        updated_at: new Date().toISOString()
+      };
+
       const { data, error } = await supabase
         .from('store_settings')
-        .update(settings)
+        .update(payload)
         .eq('id', 1)
         .select()
         .single();
@@ -379,5 +604,31 @@ export const supabaseService = {
       console.warn('Supabase updateStoreSettings warning:', err.message);
       return null;
     }
+  },
+
+  // ── 7. REALTIME SUBSCRIPTION LINTAS PERANGKAT ──
+  subscribeToStoreChanges({ onProductsChange, onOrdersChange, onUsersChange, onSettingsChange }) {
+    const client = getClient();
+    if (!client) return null;
+
+    const channel = client
+      .channel('claye-realtime-global')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => {
+        if (onProductsChange) onProductsChange();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
+        if (onOrdersChange) onOrdersChange();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, () => {
+        if (onUsersChange) onUsersChange();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, () => {
+        if (onSettingsChange) onSettingsChange();
+      })
+      .subscribe();
+
+    return () => {
+      client.removeChannel(channel);
+    };
   }
 };

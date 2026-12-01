@@ -44,7 +44,7 @@ export default function LoginPage() {
     e.preventDefault();
     setIsLoading(true);
 
-    setTimeout(() => {
+    setTimeout(async () => {
       if (isRegister) {
         if (!fullName.trim()) {
           showToast('Harap masukkan nama lengkap Anda.', 'error');
@@ -61,7 +61,7 @@ export default function LoginPage() {
           setIsLoading(false);
           return;
         }
-        const res = register({ fullName, email, phone, password });
+        const res = await register({ fullName, email, phone, password });
         setIsLoading(false);
         if (res && res.success) {
           // Balik lagi ke menu login setelah daftar sesuai instruksi
@@ -77,10 +77,10 @@ export default function LoginPage() {
           setIsLoading(false);
           return;
         }
-        const res = login(email, password);
+        await login(email, password);
         setIsLoading(false);
       }
-    }, 350);
+    }, 200);
   };
 
   return (

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useShop } from '../context/ShopContext';
 import { supabaseService } from '../services/supabaseService';
+import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY, normalizeSupabaseUrl } from '../lib/supabaseClient';
 import { compressImageFile } from '../utils/imageCompression';
 
 export default function AdminPage() {
@@ -11,7 +12,6 @@ export default function AdminPage() {
     cancelOrder,
     syncOrders,
     syncProductsToCloud,
-    isSyncingCloud,
     lastCloudSyncAt,
     addProduct,
     updateProduct,
@@ -29,15 +29,17 @@ export default function AdminPage() {
     setAdminInventoryView,
     openAdminStorefront,
     isSupabaseConfigured,
-    registeredUsers
+    registeredUsers,
+    storeSettings,
+    updateStoreSettings
   } = useShop();
 
-  // Konfigurasi Supabase
+  // Konfigurasi Supabase (otomatis terisi dan memperbaiki typo domain jika ada di cache)
   const [supabaseUrlInput, setSupabaseUrlInput] = useState(() => {
-    return localStorage.getItem('claye_supabase_url') || 'https://nzoqrzdpyhhzxumwrcux.supabase.co';
+    return normalizeSupabaseUrl(localStorage.getItem('claye_supabase_url') || DEFAULT_SUPABASE_URL);
   });
   const [supabaseKeyInput, setSupabaseKeyInput] = useState(() => {
-    return localStorage.getItem('claye_supabase_anon_key') || '';
+    return localStorage.getItem('claye_supabase_anon_key') || DEFAULT_SUPABASE_ANON_KEY;
   });
   const [isTestingSupabase, setIsTestingSupabase] = useState(false);
 
@@ -159,18 +161,33 @@ export default function AdminPage() {
   const [inventorySearchQuery, setInventorySearchQuery] = useState('');
   const [reportFilter, setReportFilter] = useState('Semua');
 
-  // Settings form state
+  // Settings form state (tersinkron otomatis dengan Supabase store_settings)
   const [studioSettings, setStudioSettings] = useState({
-    studioName: 'CLAYÉ Curated Ceramics',
-    location: 'Jl. Sejuta Kenangan, Palembang, Sumatera Selatan',
-    phone: '+62 811-2233-4455',
-    email: 'admin@claye.id',
-    openingHours: 'Senin – Sabtu: 08:00 – 19:00 WIB',
-    workshopCapacity: 'Kapasitas Pergudangan & Kurasi 500+ Produk per Bulan',
-    shippingProtection: true,
-    qrisActive: true,
-    bcaActive: true
+    studioName: storeSettings?.storeName || 'CLAYÉ Curated Ceramics',
+    location: `${storeSettings?.address || 'Jl. Sejuta Kenangan'}, ${storeSettings?.city || 'Palembang'}, ${storeSettings?.province || 'Sumatera Selatan'}`,
+    phone: storeSettings?.phone || '+62 811-2233-4455',
+    email: storeSettings?.email || 'admin@claye.id',
+    openingHours: storeSettings?.openingHours || 'Senin – Sabtu: 08:00 – 19:00 WIB',
+    workshopCapacity: storeSettings?.workshopCapacity || 'Kapasitas Pergudangan & Kurasi 500+ Produk per Bulan',
+    shippingProtection: storeSettings?.shippingProtection ?? true,
+    qrisActive: storeSettings?.qrisActive ?? true,
+    bcaActive: storeSettings?.bcaActive ?? true
   });
+
+  useEffect(() => {
+    if (!storeSettings) return;
+    setStudioSettings(prev => ({
+      ...prev,
+      studioName: storeSettings.storeName || prev.studioName,
+      location: `${storeSettings.address || 'Jl. Sejuta Kenangan'}, ${storeSettings.city || 'Palembang'}, ${storeSettings.province || 'Sumatera Selatan'}`,
+      phone: storeSettings.phone || prev.phone,
+      email: storeSettings.email || prev.email,
+      openingHours: storeSettings.openingHours || prev.openingHours,
+      shippingProtection: storeSettings.shippingProtection ?? prev.shippingProtection,
+      qrisActive: storeSettings.qrisActive ?? prev.qrisActive,
+      bcaActive: storeSettings.bcaActive ?? prev.bcaActive
+    }));
+  }, [storeSettings]);
 
   // Live orders from ShopContext (unified with checkout & Supabase)
   const adminOrders = orders || [];
@@ -1456,36 +1473,29 @@ export default function AdminPage() {
                   </button>
                 </div>
 
-                {/* TOMBOL SINKRON CLOUD & TAMBAH PRODUK BARU */}
+                {/* STATUS AUTO-SYNC & TOMBOL TAMBAH PRODUK BARU */}
                 <div className="admin-add-product-btn-wrap" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => syncProductsToCloud && syncProductsToCloud(null, false)}
-                    disabled={isSyncingCloud}
-                    title="Sinkronkan seluruh perubahan katalog dan foto ke database cloud Supabase agar HP dan perangkat lain menampilkan katalog yang sama"
+                  <span
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '6px',
-                      backgroundColor: isSupabaseConfigured() ? '#EEF6F1' : '#F4F1EB',
-                      color: isSupabaseConfigured() ? '#1B5E3A' : '#6E6962',
-                      border: `1px solid ${isSupabaseConfigured() ? '#B7DFC7' : '#DCD5CA'}`,
-                      padding: '8px 13px',
+                      backgroundColor: '#EEF6F1',
+                      color: '#1B5E3A',
+                      border: '1px solid #B7DFC7',
+                      padding: '7px 12px',
                       borderRadius: '6px',
                       fontWeight: 600,
-                      fontSize: '0.8rem',
-                      cursor: isSyncingCloud ? 'wait' : 'pointer'
+                      fontSize: '0.78rem'
                     }}
                   >
-                    <span>☁️</span>
+                    <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#10B981' }} />
                     <span>
-                      {isSyncingCloud
-                        ? 'Menyinkronkan...'
-                        : lastCloudSyncAt
-                          ? `Sinkron ke Semua Perangkat (${lastCloudSyncAt})`
-                          : 'Sinkronkan Katalog ke Semua Perangkat'}
+                      {lastCloudSyncAt
+                        ? `Tersinkron Otomatis ke Cloud (${lastCloudSyncAt})`
+                        : 'Sinkronisasi Otomatis Supabase Aktif'}
                     </span>
-                  </button>
+                  </span>
                   <button
                     onClick={() => setIsAddModalOpen(true)}
                     className="admin-add-product-btn"
@@ -2180,7 +2190,22 @@ export default function AdminPage() {
               <div className="admin-section-container" style={{ maxWidth: '850px' }}>
                 <form onSubmit={(e) => {
                   e.preventDefault();
-                  showToast('Pengaturan toko kurasi berhasil disimpan dan diperbarui.', 'success');
+                  const locParts = (studioSettings.location || '').split(',').map(s => s.trim());
+                  if (updateStoreSettings) {
+                    updateStoreSettings({
+                      storeName: studioSettings.studioName,
+                      address: locParts[0] || studioSettings.location,
+                      city: locParts[1] || 'Palembang',
+                      province: locParts[2] || 'Sumatera Selatan',
+                      phone: studioSettings.phone,
+                      email: studioSettings.email,
+                      openingHours: studioSettings.openingHours,
+                      shippingProtection: studioSettings.shippingProtection,
+                      qrisActive: studioSettings.qrisActive,
+                      bcaActive: studioSettings.bcaActive
+                    });
+                  }
+                  showToast('Pengaturan toko berhasil disimpan & disinkronkan ke Supabase.', 'success');
                 }}>
                   <div style={{ marginBottom: '2rem' }}>
                     <h3 className="section-serif-heading" style={{ fontSize: '1.35rem', marginBottom: '0.4rem' }}>
@@ -2297,7 +2322,7 @@ export default function AdminPage() {
                           type="text"
                           value={supabaseUrlInput}
                           onChange={(e) => setSupabaseUrlInput(e.target.value)}
-                          placeholder="https://nzoqrzdpyhhzxumwrcux.supabase.co"
+                          placeholder="https://nzoqrzdpyhhzxuwmrcux.supabase.co"
                           style={{ width: '100%', padding: '0.75rem', borderRadius: '6px', border: '1px solid #DED8CF', backgroundColor: '#FFFFFF', fontSize: '0.88rem' }}
                         />
                       </div>
@@ -2328,18 +2353,23 @@ export default function AdminPage() {
                               showToast('Harap masukkan Supabase Anon Key terlebih dahulu.', 'error');
                               return;
                             }
-                            localStorage.setItem('claye_supabase_url', supabaseUrlInput.trim());
+                            const normalizedUrl = normalizeSupabaseUrl(supabaseUrlInput);
+                            setSupabaseUrlInput(normalizedUrl);
+                            localStorage.setItem('claye_supabase_url', normalizedUrl);
                             localStorage.setItem('claye_supabase_anon_key', supabaseKeyInput.trim());
                             showToast('Menyimpan kredensial dan menguji koneksi...', 'info');
                             setIsTestingSupabase(true);
-                            const res = await supabaseService.testConnection();
-                            setIsTestingSupabase(false);
-                            if (res.success) {
-                              showToast('Koneksi ke Supabase berhasil aktif!', 'success');
-                              if (syncProductsToCloud) await syncProductsToCloud(null, true);
-                              if (syncOrders) await syncOrders();
-                            } else {
-                              showToast(`Respon database: ${res.message}`, 'error');
+                            try {
+                              const res = await supabaseService.testConnection();
+                              if (res.success) {
+                                showToast('Koneksi ke Supabase berhasil aktif!', 'success');
+                                if (syncProductsToCloud) await syncProductsToCloud(null, true);
+                                if (syncOrders) await syncOrders();
+                              } else {
+                                showToast(`Respon database: ${res.message}`, 'error');
+                              }
+                            } finally {
+                              setIsTestingSupabase(false);
                             }
                           }}
                           disabled={isTestingSupabase}
