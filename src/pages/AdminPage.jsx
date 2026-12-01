@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useShop } from '../context/ShopContext';
 import { supabaseService } from '../services/supabaseService';
+import { compressImageFile } from '../utils/imageCompression';
 
 export default function AdminPage() {
   const {
@@ -9,6 +10,9 @@ export default function AdminPage() {
     updateOrderFulfillment,
     cancelOrder,
     syncOrders,
+    syncProductsToCloud,
+    isSyncingCloud,
+    lastCloudSyncAt,
     addProduct,
     updateProduct,
     deleteProduct,
@@ -106,41 +110,46 @@ export default function AdminPage() {
     { label: 'Pot Fluted Wave Planter', url: '/assets/images/product_wave_planter.jpg' }
   ];
 
-  const handleImageFileUpload = (e, setImageState) => {
+  const handleImageFileUpload = async (e, setImageState) => {
     const file = e.target.files?.[0];
     if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        showToast('Ukuran file foto maksimal 5MB.', 'error');
+      if (file.size > 10 * 1024 * 1024) {
+        showToast('Ukuran file foto maksimal 10MB.', 'error');
         return;
       }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        setImageState(event.target.result);
-        showToast('Foto karya keramik berhasil diunggah.', 'success');
-      };
-      reader.readAsDataURL(file);
+      try {
+        const compressedUrl = await compressImageFile(file);
+        setImageState(compressedUrl);
+        showToast('Foto karya keramik berhasil diunggah & dioptimalkan.', 'success');
+      } catch {
+        showToast('Gagal memproses file foto.', 'error');
+      }
     }
   };
 
-  const handleMultipleImageUpload = (e, setThumbnailsState, setPrimaryImageState) => {
+  const handleMultipleImageUpload = async (e, setThumbnailsState, setPrimaryImageState) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    files.forEach(file => {
-      if (file.size > 5 * 1024 * 1024) {
-        showToast(`File ${file.name} melebihi 5MB.`, 'error');
-        return;
+    let addedCount = 0;
+    for (const file of files) {
+      if (file.size > 10 * 1024 * 1024) {
+        showToast(`File ${file.name} melebihi 10MB.`, 'error');
+        continue;
       }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const url = event.target.result;
+      try {
+        const url = await compressImageFile(file);
         setThumbnailsState(prev => [...prev, url]);
         if (setPrimaryImageState) {
           setPrimaryImageState(prev => prev || url);
         }
-      };
-      reader.readAsDataURL(file);
-    });
-    showToast(`${files.length} foto berhasil ditambahkan ke katalog!`, 'success');
+        addedCount++;
+      } catch {
+        // skip broken image
+      }
+    }
+    if (addedCount > 0) {
+      showToast(`${addedCount} foto berhasil ditambahkan ke katalog!`, 'success');
+    }
   };
 
   // Filter states
@@ -1447,8 +1456,36 @@ export default function AdminPage() {
                   </button>
                 </div>
 
-                {/* TOMBOL TAMBAH PRODUK BARU */}
-                <div className="admin-add-product-btn-wrap" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                {/* TOMBOL SINKRON CLOUD & TAMBAH PRODUK BARU */}
+                <div className="admin-add-product-btn-wrap" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => syncProductsToCloud && syncProductsToCloud(null, false)}
+                    disabled={isSyncingCloud}
+                    title="Sinkronkan seluruh perubahan katalog dan foto ke database cloud Supabase agar HP dan perangkat lain menampilkan katalog yang sama"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      backgroundColor: isSupabaseConfigured() ? '#EEF6F1' : '#F4F1EB',
+                      color: isSupabaseConfigured() ? '#1B5E3A' : '#6E6962',
+                      border: `1px solid ${isSupabaseConfigured() ? '#B7DFC7' : '#DCD5CA'}`,
+                      padding: '8px 13px',
+                      borderRadius: '6px',
+                      fontWeight: 600,
+                      fontSize: '0.8rem',
+                      cursor: isSyncingCloud ? 'wait' : 'pointer'
+                    }}
+                  >
+                    <span>☁️</span>
+                    <span>
+                      {isSyncingCloud
+                        ? 'Menyinkronkan...'
+                        : lastCloudSyncAt
+                          ? `Sinkron ke Semua Perangkat (${lastCloudSyncAt})`
+                          : 'Sinkronkan Katalog ke Semua Perangkat'}
+                    </span>
+                  </button>
                   <button
                     onClick={() => setIsAddModalOpen(true)}
                     className="admin-add-product-btn"
@@ -2299,6 +2336,7 @@ export default function AdminPage() {
                             setIsTestingSupabase(false);
                             if (res.success) {
                               showToast('Koneksi ke Supabase berhasil aktif!', 'success');
+                              if (syncProductsToCloud) await syncProductsToCloud(null, true);
                               if (syncOrders) await syncOrders();
                             } else {
                               showToast(`Respon database: ${res.message}`, 'error');

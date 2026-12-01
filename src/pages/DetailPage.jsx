@@ -11,14 +11,38 @@ export default function DetailPage() {
     hasCodes ? product.productCodes[0] : null
   );
   const [quantity, setQuantity] = useState(1);
-  const [activeImage, setActiveImage] = useState(product.image);
+  const galleryImages = React.useMemo(() => {
+    const list = Array.isArray(product.thumbnails) && product.thumbnails.length > 0
+      ? product.thumbnails
+      : [product.image];
+    const unique = [];
+    list.forEach(img => {
+      if (img && !unique.includes(img)) unique.push(img);
+    });
+    if (product.image && !unique.includes(product.image)) {
+      unique.unshift(product.image);
+    }
+    return unique;
+  }, [product]);
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [touchStartX, setTouchStartX] = useState(null);
+  const activeImage = galleryImages[activeIndex] || product.image;
   const [activeAccordion, setActiveAccordion] = useState('dimensions');
 
-  // Sinkronkan activeImage & selectedCode saat produk berganti
+  // Sinkronkan slide & selectedCode saat produk berganti
   React.useEffect(() => {
-    setActiveImage(product.image);
+    setActiveIndex(0);
     setSelectedCode(product.productCodes && product.productCodes.length > 0 ? product.productCodes[0] : null);
   }, [product]);
+
+  const handlePrevSlide = () => {
+    setActiveIndex(prev => (prev - 1 + galleryImages.length) % galleryImages.length);
+  };
+
+  const handleNextSlide = () => {
+    setActiveIndex(prev => (prev + 1) % galleryImages.length);
+  };
 
   const unitPrice = product.price;
   const totalPrice = unitPrice * quantity;
@@ -80,7 +104,19 @@ export default function DetailPage() {
         <div className="detail-main-layout">
           {/* KOLOM KIRI: GALERI FOTO */}
           <div className="detail-visual-column">
-            <div className="main-image-display">
+            <div
+              className="main-image-display"
+              onTouchStart={(e) => setTouchStartX(e.touches[0].clientX)}
+              onTouchEnd={(e) => {
+                if (touchStartX === null || galleryImages.length <= 1) return;
+                const diff = touchStartX - e.changedTouches[0].clientX;
+                if (Math.abs(diff) > 40) {
+                  if (diff > 0) handleNextSlide();
+                  else handlePrevSlide();
+                }
+                setTouchStartX(null);
+              }}
+            >
               <img
                 src={activeImage}
                 alt={product.name}
@@ -90,6 +126,31 @@ export default function DetailPage() {
                   height: '100%'
                 }}
               />
+              {galleryImages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="gallery-slide-arrow prev"
+                    onClick={handlePrevSlide}
+                    aria-label="Foto sebelumnya"
+                    title="Geser foto sebelumnya"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    className="gallery-slide-arrow next"
+                    onClick={handleNextSlide}
+                    aria-label="Foto berikutnya"
+                    title="Geser foto berikutnya"
+                  >
+                    ›
+                  </button>
+                  <span className="gallery-slide-counter">
+                    {activeIndex + 1} / {galleryImages.length}
+                  </span>
+                </>
+              )}
               <button
                 className="image-inspect-zoom-btn"
                 title="Perbesar Tampilan Foto"
@@ -107,11 +168,12 @@ export default function DetailPage() {
 
             {/* BARIS THUMBNAIL */}
             <div className="thumbnail-gallery-row">
-              {(product.thumbnails || [product.image]).map((thumb, idx) => (
+              {galleryImages.map((thumb, idx) => (
                 <button
                   key={idx}
-                  className={`thumb-btn ${activeImage === thumb ? 'active-thumb' : ''}`}
-                  onClick={() => setActiveImage(thumb)}
+                  type="button"
+                  className={`thumb-btn ${activeIndex === idx ? 'active-thumb' : ''}`}
+                  onClick={() => setActiveIndex(idx)}
                 >
                   <img
                     src={thumb}
