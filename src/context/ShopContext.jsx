@@ -1345,6 +1345,16 @@ export function ShopProvider({ children }) {
       return { success: false, message: 'Kata sandi minimal harus 6 karakter.' };
     }
 
+    const cleanAddress = (registerData.address || '').trim();
+    const cleanKecamatan = (registerData.kecamatan || 'Ilir Barat I').trim();
+    const cleanPostalCode = (registerData.postalCode || '30138').trim();
+    const cleanPatokan = (registerData.patokan || '').trim();
+
+    if (!cleanAddress) {
+      showToast('Harap masukkan alamat lengkap pengiriman Anda terlebih dahulu.', 'error');
+      return { success: false, message: 'Alamat lengkap wajib diisi saat pendaftaran akun baru.' };
+    }
+
     const newUser = {
       role: 'customer',
       roleName: 'Pelanggan',
@@ -1353,10 +1363,12 @@ export function ShopProvider({ children }) {
       email: cleanEmail,
       password: cleanPass,
       phone: phone || '-',
-      address: '',
-      city: 'Palembang',
+      address: cleanAddress,
+      kecamatan: cleanKecamatan,
+      city: 'Kota Palembang',
       province: 'Sumatera Selatan',
-      postalCode: '30138',
+      postalCode: cleanPostalCode,
+      patokan: cleanPatokan,
       country: 'Indonesia',
       patronSince: new Date().getFullYear().toString(),
       cohort: 'Pelanggan Baru'
@@ -1372,6 +1384,23 @@ export function ShopProvider({ children }) {
     try {
       localStorage.removeItem(`claye_cart_${cleanEmail}`);
       localStorage.removeItem(`claye_wishlist_${cleanEmail}`);
+      // Langsung simpan alamat pendaftaran sebagai Alamat Utama untuk pembelian COD
+      const initialAddressBook = [
+        {
+          id: 'addr_1',
+          label: 'Alamat Utama',
+          recipientName: fullName || 'Pelanggan',
+          phone: phone || '',
+          address: cleanAddress,
+          kecamatan: cleanKecamatan,
+          city: 'Kota Palembang',
+          province: 'Sumatera Selatan',
+          postalCode: cleanPostalCode,
+          patokan: cleanPatokan,
+          isPrimary: true
+        }
+      ];
+      localStorage.setItem(`claye_addresses_${cleanEmail}`, JSON.stringify(initialAddressBook));
     } catch {
       // ignore
     }
@@ -1450,7 +1479,21 @@ export function ShopProvider({ children }) {
       try {
         const savedAddr = localStorage.getItem(`claye_addresses_${user.email.toLowerCase()}`);
         if (savedAddr) {
-          setAddresses(JSON.parse(savedAddr));
+          const parsedAddr = JSON.parse(savedAddr);
+          // Jika buku alamat lokal masih kosong alamatnya sementara profil user sudah punya alamat (dari registrasi/Supabase), sinkronkan
+          if (Array.isArray(parsedAddr) && parsedAddr.length > 0 && !parsedAddr[0].address && user.address) {
+            parsedAddr[0] = {
+              ...parsedAddr[0],
+              recipientName: parsedAddr[0].recipientName || user.fullName || user.name || 'Pelanggan',
+              phone: parsedAddr[0].phone || user.phone || '',
+              address: user.address,
+              kecamatan: user.kecamatan || parsedAddr[0].kecamatan || 'Ilir Barat I',
+              postalCode: user.postalCode || parsedAddr[0].postalCode || '30138',
+              patokan: user.patokan || parsedAddr[0].patokan || ''
+            };
+            localStorage.setItem(`claye_addresses_${user.email.toLowerCase()}`, JSON.stringify(parsedAddr));
+          }
+          setAddresses(parsedAddr);
         } else {
           const defaultList = [
             {

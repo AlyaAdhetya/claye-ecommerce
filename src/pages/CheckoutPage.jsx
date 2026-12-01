@@ -17,7 +17,8 @@ export default function CheckoutPage() {
     SHIPPING_ZONES,
     PALEMBANG_KECAMATAN,
     addresses,
-    primaryAddress
+    primaryAddress,
+    saveAddress
   } = useShop();
 
   // Ambil alamat aktif: utamakan primaryAddress dari Buku Alamat
@@ -35,12 +36,22 @@ export default function CheckoutPage() {
     instructions: ''
   });
 
-  // Sinkronkan ongkos kirim dan zona ke alamat utama saat pertama masuk ke checkout
+  // Sinkronkan ongkos kirim, zona, dan form alamat ke alamat utama saat data akun/alamat termuat
   useEffect(() => {
-    if (activeAddr && activeAddr.kecamatan) {
-      setKecamatan(activeAddr.kecamatan);
+    if (activeAddr) {
+      if (activeAddr.kecamatan) setKecamatan(activeAddr.kecamatan);
+      setFormData(prev => ({
+        ...prev,
+        fullName: prev.fullName || activeAddr.recipientName || user?.fullName || user?.name || '',
+        email: prev.email || user?.email || '',
+        phone: prev.phone || activeAddr.phone || user?.phone || '',
+        address: prev.address || activeAddr.address || user?.address || '',
+        postalCode: activeAddr.postalCode || prev.postalCode || '30138',
+        kecamatan: activeAddr.kecamatan || prev.kecamatan || 'Ilir Barat I',
+        patokan: prev.patokan || activeAddr.patokan || ''
+      }));
     }
-  }, [activeAddr?.id]);
+  }, [activeAddr?.id, activeAddr?.address, user?.email]);
 
   const [orderCompleteData, setOrderCompleteData] = useState(null);
 
@@ -182,6 +193,21 @@ export default function CheckoutPage() {
       showToast('Keranjang belanja Anda kosong atau belum ada produk yang dicentang!', 'error');
       navigate('/cart');
       return;
+    }
+
+    // Jika akun belum memiliki alamat tersimpan di buku alamat, simpan otomatis alamat ini sebagai alamat utama
+    if (user && saveAddress && (!activeAddr || !activeAddr.address || !activeAddr.address.trim())) {
+      saveAddress({
+        id: activeAddr?.id || undefined,
+        label: activeAddr?.label || 'Alamat Utama',
+        recipientName: formData.fullName.trim(),
+        phone: formData.phone.trim(),
+        address: formData.address.trim(),
+        kecamatan: formData.kecamatan || 'Ilir Barat I',
+        postalCode: formData.postalCode || '30138',
+        patokan: formData.patokan.trim(),
+        isPrimary: true
+      });
     }
 
     const fullShippingAddress = `${formData.address.trim()}${formData.patokan ? ' (Patokan: ' + formData.patokan.trim() + ')' : ''}, Kec. ${formData.kecamatan || 'Ilir Barat I'}, Kota Palembang ${formData.postalCode}`;

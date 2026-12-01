@@ -2,13 +2,17 @@ import React, { useState } from 'react';
 import { useShop } from '../context/ShopContext';
 
 export default function LoginPage() {
-  const { user, login, register, logout, navigate, showToast, currentRoute } = useShop();
+  const { user, login, register, logout, navigate, showToast, currentRoute, PALEMBANG_KECAMATAN } = useShop();
 
   const [isRegister, setIsRegister] = useState(currentRoute === '/register');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [kecamatan, setKecamatan] = useState('Ilir Barat I');
+  const [postalCode, setPostalCode] = useState('30138');
+  const [patokan, setPatokan] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -51,6 +55,16 @@ export default function LoginPage() {
           setIsLoading(false);
           return;
         }
+        if (!phone.trim()) {
+          showToast('Harap masukkan nomor HP / WhatsApp untuk konfirmasi pengantaran.', 'error');
+          setIsLoading(false);
+          return;
+        }
+        if (!address.trim()) {
+          showToast('Harap masukkan alamat lengkap pengiriman Anda terlebih dahulu.', 'error');
+          setIsLoading(false);
+          return;
+        }
         if (!email || !password) {
           showToast('Harap lengkapi email dan kata sandi.', 'error');
           setIsLoading(false);
@@ -61,7 +75,16 @@ export default function LoginPage() {
           setIsLoading(false);
           return;
         }
-        const res = await register({ fullName, email, phone, password });
+        const res = await register({
+          fullName,
+          email,
+          phone,
+          password,
+          address: address.trim(),
+          kecamatan,
+          postalCode: postalCode.trim() || '30138',
+          patokan: patokan.trim()
+        });
         setIsLoading(false);
         if (res && res.success) {
           // Balik lagi ke menu login setelah daftar sesuai instruksi
@@ -70,6 +93,8 @@ export default function LoginPage() {
           setEmail(res.registeredEmail || '');
           setFullName('');
           setPhone('');
+          setAddress('');
+          setPatokan('');
         }
       } else {
         if (!email || !password) {
@@ -159,7 +184,7 @@ export default function LoginPage() {
             {isRegister && (
               <div className="checkout-form-group" style={{ marginBottom: 0 }}>
                 <label style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.04em', color: '#4A4641', display: 'block', marginBottom: '6px' }}>
-                  NOMOR TELEPON / WHATSAPP
+                  NOMOR TELEPON / WHATSAPP *
                 </label>
                 <input
                   type="tel"
@@ -174,8 +199,99 @@ export default function LoginPage() {
                     fontSize: '0.9rem',
                     backgroundColor: '#FAF8F5'
                   }}
+                  required
                 />
               </div>
+            )}
+
+            {isRegister && (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: '0.75rem' }}>
+                  <div className="checkout-form-group" style={{ marginBottom: 0 }}>
+                    <label style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.04em', color: '#4A4641', display: 'block', marginBottom: '6px' }}>
+                      KECAMATAN (PALEMBANG) *
+                    </label>
+                    <select
+                      value={kecamatan}
+                      onChange={(e) => setKecamatan(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '12px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #DED8CF',
+                        fontSize: '0.88rem',
+                        backgroundColor: '#FAF8F5'
+                      }}
+                    >
+                      {(PALEMBANG_KECAMATAN || []).map(k => (
+                        <option key={k.name} value={k.name}>{k.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="checkout-form-group" style={{ marginBottom: 0 }}>
+                    <label style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.04em', color: '#4A4641', display: 'block', marginBottom: '6px' }}>
+                      KODE POS
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="30138"
+                      value={postalCode}
+                      onChange={(e) => setPostalCode(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '12px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #DED8CF',
+                        fontSize: '0.88rem',
+                        backgroundColor: '#FAF8F5'
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="checkout-form-group" style={{ marginBottom: 0 }}>
+                  <label style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.04em', color: '#4A4641', display: 'block', marginBottom: '6px' }}>
+                    ALAMAT LENGKAP PENGIRIMAN *
+                  </label>
+                  <textarea
+                    rows="2"
+                    placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan (dipakai saat pembelian COD)"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: '6px',
+                      border: '1px solid #DED8CF',
+                      fontSize: '0.9rem',
+                      backgroundColor: '#FAF8F5',
+                      resize: 'vertical',
+                      fontFamily: 'inherit'
+                    }}
+                    required
+                  />
+                </div>
+
+                <div className="checkout-form-group" style={{ marginBottom: 0 }}>
+                  <label style={{ fontSize: '0.78rem', fontWeight: 600, letterSpacing: '0.04em', color: '#4A4641', display: 'block', marginBottom: '6px' }}>
+                    PATOKAN / CATATAN LOKASI (OPSIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="contoh: Pagar hitam depan Masjid / sebelah Indomaret"
+                    value={patokan}
+                    onChange={(e) => setPatokan(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '11px 14px',
+                      borderRadius: '6px',
+                      border: '1px solid #DED8CF',
+                      fontSize: '0.88rem',
+                      backgroundColor: '#FAF8F5'
+                    }}
+                  />
+                </div>
+              </>
             )}
 
             <div className="checkout-form-group" style={{ marginBottom: 0 }}>
