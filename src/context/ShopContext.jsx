@@ -420,6 +420,14 @@ export function ShopProvider({ children }) {
   useEffect(() => {
     productsRef.current = products;
   }, [products]);
+  const registeredUsersRef = useRef(registeredUsers);
+  useEffect(() => {
+    registeredUsersRef.current = registeredUsers;
+  }, [registeredUsers]);
+  const ordersRef = useRef(orders);
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
 
   // Sinkronkan keranjang & wishlist saat akun berganti (lokal + Supabase)
   useEffect(() => {
@@ -992,23 +1000,44 @@ export function ShopProvider({ children }) {
         }
       }
 
-      // 2. Sinkronisasi Daftar Pelanggan & Profil
+      // 2. Sinkronisasi Daftar Pelanggan & Profil (2-arah: unggah akun lokal yang belum ada di Supabase + tarik dari Supabase)
       const dbUsers = await supabaseService.getUsers();
       if (Array.isArray(dbUsers)) {
+        const dbEmails = new Set(dbUsers.map(u => u.email.toLowerCase()));
+        let pushedUsers = false;
+
         if (!seededUsersRef.current) {
           seededUsersRef.current = true;
-          const dbEmails = new Set(dbUsers.map(u => u.email.toLowerCase()));
           for (const seedU of INITIAL_REGISTERED_USERS) {
             if (!dbEmails.has(seedU.email.toLowerCase())) {
               await supabaseService.upsertUser(seedU);
+              dbEmails.add(seedU.email.toLowerCase());
+              pushedUsers = true;
             }
           }
         }
 
+        // Unggah otomatis akun pelanggan lokal (termasuk yg dibuat di HP sebelum update) ke Supabase
+        const localCandidates = [...(registeredUsersRef.current || [])];
+        if (userRef.current && userRef.current.email && userRef.current.role !== 'admin') {
+          localCandidates.push(userRef.current);
+        }
+        for (const lu of localCandidates) {
+          const em = (lu?.email || '').trim().toLowerCase();
+          if (!em || lu.role === 'admin' || em === 'admin@claye.id' || em === 'arumi@example.com') continue;
+          if (!dbEmails.has(em)) {
+            await supabaseService.upsertUser(lu);
+            dbEmails.add(em);
+            pushedUsers = true;
+          }
+        }
+
+        const latestDbUsers = pushedUsers ? (await supabaseService.getUsers()) || dbUsers : dbUsers;
+
         setRegisteredUsers(prev => {
           const byEmail = new Map();
           prev.forEach(u => byEmail.set(u.email.toLowerCase(), u));
-          dbUsers.forEach(du => {
+          latestDbUsers.forEach(du => {
             if (du.role === 'admin') return;
             const prevU = byEmail.get(du.email.toLowerCase()) || {};
             byEmail.set(du.email.toLowerCase(), { ...prevU, ...du });
@@ -1018,7 +1047,7 @@ export function ShopProvider({ children }) {
 
         const curUser = userRef.current;
         if (curUser && curUser.email) {
-          const matchedCloudUser = dbUsers.find(du => du.email.toLowerCase() === curUser.email.toLowerCase());
+          const matchedCloudUser = latestDbUsers.find(du => du.email.toLowerCase() === curUser.email.toLowerCase());
           if (matchedCloudUser && matchedCloudUser.dbId && !curUser.dbId) {
             setUser(prev => prev ? { ...prev, dbId: matchedCloudUser.dbId } : prev);
           }
@@ -1026,7 +1055,26 @@ export function ShopProvider({ children }) {
       }
 
       // 3. Sinkronisasi Pesanan 2-Arah + Notifikasi Admin Real-Time
-      const dbOrders = await supabaseService.getOrders();
+      const SEED_ORDER_IDS = new Set(['#CLY-2026-129', '#CLY-2026-104', '#CLY-2026-081', 'CLY-EXP-86104-PLM']);
+      let dbOrders = await supabaseService.getOrders();
+      if (Array.isArray(dbOrders)) {
+        const dbOrderNumbers = new Set(dbOrders.map(o => o.order_number));
+        let pushedOrders = false;
+        for (const lo of (ordersRef.current || [])) {
+          if (!lo?.id || SEED_ORDER_IDS.has(lo.id) || (lo.patron || '').toLowerCase() === 'arumi') continue;
+          if (!dbOrderNumbers.has(lo.id)) {
+            const res = await supabaseService.createOrder(lo, lo.items || []);
+            if (res) {
+              dbOrderNumbers.add(lo.id);
+              pushedOrders = true;
+            }
+          }
+        }
+        if (pushedOrders) {
+          dbOrders = (await supabaseService.getOrders()) || dbOrders;
+        }
+      }
+
       if (Array.isArray(dbOrders) && dbOrders.length > 0) {
         const formatted = dbOrders.map(dbo => formatDbOrder(dbo, productsRef.current));
         const brandNewOrders = formatted.filter(o => !knownOrderIdsRef.current.has(o.id));

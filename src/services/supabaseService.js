@@ -391,7 +391,12 @@ export const supabaseService = {
           subtotal: item.price * item.quantity
         }));
 
-        await supabase.from('order_items').insert(orderItemsPayload);
+        const { error: itemsErr } = await supabase.from('order_items').insert(orderItemsPayload);
+        if (itemsErr) {
+          // Fallback jika product_id belum ada di tabel products Supabase
+          const fallbackPayload = orderItemsPayload.map(it => ({ ...it, product_id: null }));
+          await supabase.from('order_items').insert(fallbackPayload);
+        }
       }
 
       return order;
