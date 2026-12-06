@@ -351,27 +351,33 @@ export const supabaseService = {
         email: orderData.email || null,
         discount: orderData.discount || 0,
         couponCode: orderData.couponCode || null,
-        cancelReason: orderData.cancelReason || null
+        cancelReason: orderData.cancelReason || null,
+        fullCourier: orderData.courier || null
       });
+
+      const orderNumber = String(orderData.id || `CLY-COD-${Math.floor(10000 + Math.random() * 90000)}-PLM`).slice(0, 40);
+      const totalItemsAmt = Math.max(0, Number(orderData.total ?? orderData.grandTotal ?? 0));
+      const shipFee = Math.max(0, Number(orderData.shippingFee ?? 8000));
+      const grandTotalAmt = Math.max(0, Number(orderData.grandTotal ?? (totalItemsAmt + shipFee)));
 
       const { data: order, error: orderErr } = await supabase
         .from('orders')
         .insert([{
-          order_number: orderData.id || `CLY-COD-${Math.floor(10000 + Math.random() * 90000)}-PLM`,
+          order_number: orderNumber,
           user_id: resolvedUserId,
-          total_items_amount: orderData.total,
-          shipping_fee: orderData.shippingFee || 8000,
-          grand_total: orderData.grandTotal || (orderData.total + (orderData.shippingFee || 8000)),
+          total_items_amount: totalItemsAmt,
+          shipping_fee: shipFee,
+          grand_total: grandTotalAmt,
           payment_status: dbPaymentStatus,
-          payment_method: orderData.paymentMethod || 'COD (Bayar Tunai di Tempat)',
+          payment_method: String(orderData.paymentMethod || 'COD (Bayar di Tempat)').slice(0, 60),
           fulfillment_status: dbFulfillmentStatus,
-          courier_name: orderData.courier || 'Antar Mandiri Tim CLAYÉ',
-          tracking_number: orderData.trackingNumber || orderData.id,
-          recipient_name: recipientName,
-          recipient_phone: recipientPhone,
-          shipping_address: shippingAddress,
-          shipping_city: city,
-          shipping_postal_code: orderData.postalCode || '30138',
+          courier_name: String(orderData.courier || 'Antar Mandiri Tim CLAYÉ').slice(0, 60),
+          tracking_number: String(orderData.trackingNumber || orderNumber).slice(0, 60),
+          recipient_name: String(recipientName).slice(0, 100),
+          recipient_phone: String(recipientPhone).slice(0, 25),
+          shipping_address: String(shippingAddress || 'Kota Palembang'),
+          shipping_city: String(city).slice(0, 60),
+          shipping_postal_code: String(orderData.postalCode || '30138').slice(0, 10),
           customer_notes: metaNotes
         }])
         .select()
@@ -383,12 +389,12 @@ export const supabaseService = {
         const orderItemsPayload = items.map(item => ({
           order_id: order.id,
           product_id: typeof item.id === 'number' ? item.id : null,
-          product_name_snapshot: item.name,
-          glaze_name_snapshot: item.selectedCode || item.selectedGlaze || 'Standar',
-          custom_stamp_snapshot: item.stamp || null,
-          quantity: item.quantity,
-          unit_price_snapshot: item.price,
-          subtotal: item.price * item.quantity
+          product_name_snapshot: String(item.name || 'Produk Keramik').slice(0, 120),
+          glaze_name_snapshot: String(item.selectedCode || item.code || item.selectedGlaze || 'Standar').slice(0, 60),
+          custom_stamp_snapshot: item.stamp ? String(item.stamp).slice(0, 60) : null,
+          quantity: Math.max(1, Number(item.quantity) || 1),
+          unit_price_snapshot: Math.max(0, Number(item.price) || 0),
+          subtotal: Math.max(0, (Number(item.price) || 0) * (Number(item.quantity) || 1))
         }));
 
         const { error: itemsErr } = await supabase.from('order_items').insert(orderItemsPayload);
