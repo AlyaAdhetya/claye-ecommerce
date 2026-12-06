@@ -403,13 +403,23 @@ export default function AdminPage() {
     }
   };
 
+  // Helper pencocokan status pesanan agar filter tabel & badge hitungan selalu sinkron
+  const matchesOrderStatusFilter = (ord, status) => {
+    if (!status || status === 'Semua') return true;
+    const fulfillmentStr = (ord.fulfillment || ord.status || 'Diproses').toLowerCase();
+    const paymentStr = (ord.paymentStatus || '').toLowerCase();
+    if (status === 'Dibatalkan') return fulfillmentStr.includes('batal') || paymentStr.includes('batal');
+    if (status === 'Selesai') return fulfillmentStr.includes('selesai');
+    if (status === 'Menunggu') return fulfillmentStr.includes('menunggu') || paymentStr.includes('menunggu');
+    if (status === 'Diproses') {
+      return fulfillmentStr.includes('diproses') || fulfillmentStr.includes('dikemas') || fulfillmentStr.includes('diantar');
+    }
+    return fulfillmentStr.includes(status.toLowerCase());
+  };
+
   // Filtered orders
   const filteredOrders = adminOrders.filter(ord => {
-    const fulfillmentStr = (ord.fulfillment || 'Diproses').toLowerCase();
-    const matchStatus = orderStatusFilter === 'Semua' ||
-      (orderStatusFilter === 'Dibatalkan' && fulfillmentStr.includes('batal')) ||
-      (orderStatusFilter !== 'Dibatalkan' && fulfillmentStr.includes(orderStatusFilter.toLowerCase())) ||
-      (orderStatusFilter === 'Menunggu' && (fulfillmentStr.includes('menunggu') || (ord.paymentStatus || '').toLowerCase().includes('menunggu')));
+    const matchStatus = matchesOrderStatusFilter(ord, orderStatusFilter);
     const matchSearch = (ord.id || '').toLowerCase().includes(orderSearchQuery.toLowerCase()) ||
       (ord.patron || '').toLowerCase().includes(orderSearchQuery.toLowerCase()) ||
       (ord.city || '').toLowerCase().includes(orderSearchQuery.toLowerCase());
@@ -674,17 +684,40 @@ export default function AdminPage() {
 
   const topCategory = categoryDistribution.find(c => c.count > 0) || categoryDistribution[0];
 
-  const filteredReportOrders = adminOrders.filter(ord => {
-    if (reportFilter === 'Semua') return true;
-    if (reportFilter === 'Selesai') return ord.fulfillment === 'Selesai' || ord.status === 'Selesai';
-    if (reportFilter === 'Diproses') return ord.fulfillment === 'Diproses' || ord.status === 'Diproses';
-    if (reportFilter === 'Dibatalkan') return ord.fulfillment === 'Dibatalkan' || ord.status === 'Dibatalkan';
-    return true;
-  });
+  const filteredReportOrders = adminOrders.filter(ord => matchesOrderStatusFilter(ord, reportFilter));
 
-  const downloadCSVFile = (filename, headers, rows) => {
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const escapeHtml = (val) =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const downloadExcelFile = (filename, sheetName, headers, rows) => {
+    const theadHtml = headers
+      .map(h => `<th style="background-color:#24201D;color:#FAF7F2;font-weight:bold;padding:8px 10px;border:1px solid #C8C1B6;text-align:left;">${escapeHtml(h)}</th>`)
+      .join('');
+    const tbodyHtml = rows
+      .map(row =>
+        `<tr>${row
+          .map(cell => {
+            const isNum = typeof cell === 'number' && !isNaN(cell);
+            const numStyle = isNum ? 'mso-number-format:"\\#\\,\\#\\#0";text-align:right;' : 'mso-number-format:"\\@";text-align:left;';
+            return `<td style="padding:6px 10px;border:1px solid #DED8CF;${numStyle}">${escapeHtml(cell)}</td>`;
+          })
+          .join('')}</tr>`
+      )
+      .join('');
+
+    const excelHtml =
+      `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">` +
+      `<head><meta charset="UTF-8" />` +
+      `<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet>` +
+      `<x:Name>${escapeHtml(sheetName)}</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions>` +
+      `</x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->` +
+      `</head><body><table><thead><tr>${theadHtml}</tr></thead><tbody>${tbodyHtml}</tbody></table></body></html>`;
+
+    const blob = new Blob([excelHtml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
@@ -695,7 +728,7 @@ export default function AdminPage() {
     URL.revokeObjectURL(url);
   };
 
-  const ORDER_CSV_HEADERS = [
+  const ORDER_EXCEL_HEADERS = [
     'ID Pesanan',
     'Tanggal Transaksi',
     'Nama Pemesan',
@@ -712,45 +745,45 @@ export default function AdminPage() {
     'Status Pengiriman'
   ];
 
-  const buildOrderCsvRows = (orderList) =>
+  const buildOrderExcelRows = (orderList) =>
     orderList.map(ord => {
       const itemsCount = ord.items ? ord.items.reduce((s, it) => s + (it.quantity || 1), 0) : 1;
-      const cleanAddress = (ord.address || ord.shippingAddress || '').replace(/[\r\n,]+/g, ' ');
-      const itemsText = (ord.itemsSummary || (ord.items ? ord.items.map(it => `${it.name} (${it.selectedCode || it.code || '-'}) x${it.quantity || 1}`).join('; ') : '-')).replace(/[\r\n,]+/g, ' ');
+      const cleanAddress = (ord.address || ord.shippingAddress || '').replace(/[\r\n]+/g, ' ');
+      const itemsText = (ord.itemsSummary || (ord.items ? ord.items.map(it => `${it.name} (${it.selectedCode || it.code || '-'}) x${it.quantity || 1}`).join('; ') : '-')).replace(/[\r\n]+/g, ' ');
       const grandTotal = ord.grandTotal !== undefined ? ord.grandTotal : (ord.total + (ord.shippingFee || 0));
 
       return [
-        `"${ord.id}"`,
-        `"${ord.date || '-'}"`,
-        `"${(ord.patron || 'Pelanggan').replace(/"/g, '""')}"`,
-        `"${ord.phone || '-'}"`,
-        `"${ord.city || 'Kota Palembang'}"`,
-        `"${cleanAddress.replace(/"/g, '""')}"`,
-        `"${itemsText.replace(/"/g, '""')}"`,
+        ord.id,
+        ord.date || '-',
+        ord.patron || 'Pelanggan',
+        ord.phone || '-',
+        ord.city || 'Kota Palembang',
+        cleanAddress,
+        itemsText,
         itemsCount,
-        ord.total || 0,
-        ord.shippingFee || 0,
-        grandTotal || 0,
-        `"${ord.paymentMethod || 'COD'}"`,
-        `"${ord.paymentStatus || 'Menunggu Pembayaran'}"`,
-        `"${ord.fulfillment || 'Diproses'}"`
-      ].join(',');
+        Number(ord.total || 0),
+        Number(ord.shippingFee || 0),
+        Number(grandTotal || 0),
+        ord.paymentMethod || 'COD',
+        ord.paymentStatus || 'Menunggu Pembayaran',
+        ord.fulfillment || 'Diproses'
+      ];
     });
 
-  const handleDownloadSalesReportCSV = () => {
-    const rows = buildOrderCsvRows(adminOrders);
-    downloadCSVFile(`Laporan_Penjualan_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, ORDER_CSV_HEADERS, rows);
-    showToast('Laporan Keuangan Penjualan (.CSV) berhasil diunduh.', 'success');
+  const handleDownloadSalesReportExcel = () => {
+    const rows = buildOrderExcelRows(adminOrders);
+    downloadExcelFile(`Laporan_Penjualan_CLAYE_${new Date().toISOString().slice(0, 10)}.xls`, 'Laporan Penjualan', ORDER_EXCEL_HEADERS, rows);
+    showToast('Laporan Keuangan Penjualan (.xls) berhasil diunduh.', 'success');
   };
 
-  const handleDownloadOrdersCSV = () => {
+  const handleDownloadOrdersExcel = () => {
     const targetOrders = filteredOrders.length > 0 ? filteredOrders : adminOrders;
-    const rows = buildOrderCsvRows(targetOrders);
-    downloadCSVFile(`Data_Pesanan_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, ORDER_CSV_HEADERS, rows);
-    showToast(`Data ${targetOrders.length} pesanan (.CSV) berhasil diunduh.`, 'success');
+    const rows = buildOrderExcelRows(targetOrders);
+    downloadExcelFile(`Data_Pesanan_CLAYE_${new Date().toISOString().slice(0, 10)}.xls`, 'Data Pesanan', ORDER_EXCEL_HEADERS, rows);
+    showToast(`Data ${targetOrders.length} pesanan (Excel .xls) berhasil diunduh.`, 'success');
   };
 
-  const handleDownloadCustomersCSV = () => {
+  const handleDownloadCustomersExcel = () => {
     const headers = [
       'Nama Pelanggan',
       'Email',
@@ -762,20 +795,20 @@ export default function AdminPage() {
       'Total Belanja (Rp)'
     ];
     const rows = collectors.map(c => [
-      `"${(c.name || '-').replace(/"/g, '""')}"`,
-      `"${(c.email || '-').replace(/"/g, '""')}"`,
-      `"${(c.phone || '-').replace(/"/g, '""')}"`,
-      `"${(c.city || 'Kota Palembang').replace(/"/g, '""')}"`,
-      `"${c.joinedYear || '2026'}"`,
-      `"${(c.totalOrders > 0 ? 'Pembeli Aktif' : (c.tier || 'Pelanggan Baru')).replace(/"/g, '""')}"`,
-      c.totalOrders || 0,
-      c.totalSpent || 0
-    ].join(','));
-    downloadCSVFile(`Data_Pelanggan_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
-    showToast(`Data ${collectors.length} pelanggan (.CSV) berhasil diunduh.`, 'success');
+      c.name || '-',
+      c.email || '-',
+      c.phone || '-',
+      c.city || 'Kota Palembang',
+      c.joinedYear || '2026',
+      c.totalOrders > 0 ? 'Pembeli Aktif' : (c.tier || 'Pelanggan Baru'),
+      Number(c.totalOrders || 0),
+      Number(c.totalSpent || 0)
+    ]);
+    downloadExcelFile(`Data_Pelanggan_CLAYE_${new Date().toISOString().slice(0, 10)}.xls`, 'Data Pelanggan', headers, rows);
+    showToast(`Data ${collectors.length} pelanggan (Excel .xls) berhasil diunduh.`, 'success');
   };
 
-  const handleDownloadProductsCSV = () => {
+  const handleDownloadProductsExcel = () => {
     const headers = [
       'ID Produk',
       'Kode Varian Utama',
@@ -792,21 +825,21 @@ export default function AdminPage() {
     const rows = products.map(p => {
       const variantCodes = (p.productCodes || []).join('; ') || (p.variants || []).map(v => v.code).join('; ') || String(p.id);
       return [
-        `"${p.id}"`,
-        `"${p.productCodes?.[0] || p.variants?.[0]?.code || p.id}"`,
-        `"${(p.name || '').replace(/"/g, '""')}"`,
-        `"${p.category || 'Keramik'}"`,
-        p.price || 0,
-        p.stock || 0,
-        p.rating || 4.9,
-        p.reviews ?? p.reviewCount ?? 0,
-        `"${p.badge || 'Koleksi Aktif'}"`,
-        `"${variantCodes.replace(/"/g, '""')}"`
-      ].join(',');
+        String(p.id),
+        String(p.productCodes?.[0] || p.variants?.[0]?.code || p.id),
+        p.name || '',
+        p.category || 'Keramik',
+        Number(p.price || 0),
+        Number(p.stock || 0),
+        Number(p.rating || 4.9),
+        Number(p.reviews ?? p.reviewCount ?? 0),
+        p.badge || 'Koleksi Aktif',
+        variantCodes
+      ];
     });
 
-    downloadCSVFile(`Data_Katalog_Produk_CLAYE_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
-    showToast('Data Penjualan Produk (.CSV) berhasil diunduh.', 'info');
+    downloadExcelFile(`Data_Katalog_Produk_CLAYE_${new Date().toISOString().slice(0, 10)}.xls`, 'Katalog Produk', headers, rows);
+    showToast('Data Katalog Produk (Excel .xls) berhasil diunduh.', 'success');
   };
 
   return (
@@ -909,7 +942,7 @@ export default function AdminPage() {
                   </div>
                   <div className="metric-primary-val">{adminOrders.length} <span className="val-unit">paket</span></div>
                   <div className="metric-alert-pill">
-                    {adminOrders.filter(o => o.fulfillment === 'Diproses').length} menunggu pengantaran mandiri
+                    {adminOrders.filter(o => matchesOrderStatusFilter(o, 'Diproses')).length} menunggu pengantaran mandiri
                   </div>
                 </div>
 
@@ -1159,11 +1192,11 @@ export default function AdminPage() {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <button
-                    onClick={handleDownloadOrdersCSV}
+                    onClick={handleDownloadOrdersExcel}
                     className="purpose-action-btn secondary"
                     style={{ textTransform: 'capitalize' }}
                   >
-                    Ekspor CSV
+                    Ekspor Excel
                   </button>
                 </div>
               </div>
@@ -1179,11 +1212,7 @@ export default function AdminPage() {
                     >
                       {status === 'Semua' ? 'Semua Pesanan' : status === 'Menunggu' ? 'Menunggu Bayar' : status}
                       <span className="filter-counter-badge">
-                        {status === 'Semua'
-                          ? adminOrders.length
-                          : status === 'Dibatalkan'
-                            ? adminOrders.filter(o => (o.fulfillment || '').toLowerCase().includes('batal')).length
-                            : adminOrders.filter(o => (o.fulfillment || '').toLowerCase().includes(status.toLowerCase())).length}
+                        {adminOrders.filter(o => matchesOrderStatusFilter(o, status)).length}
                       </span>
                     </button>
                   ))}
@@ -1882,11 +1911,11 @@ export default function AdminPage() {
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
-                    onClick={handleDownloadCustomersCSV}
+                    onClick={handleDownloadCustomersExcel}
                     className="purpose-action-btn secondary"
                     style={{ textTransform: 'capitalize' }}
                   >
-                    Ekspor Data Pelanggan (CSV)
+                    Ekspor Data Pelanggan (Excel)
                   </button>
                 </div>
               </div>
@@ -1918,7 +1947,7 @@ export default function AdminPage() {
                   <span className="metric-title">TOTAL PENDAPATAN DITERIMA</span>
                   <div className="metric-primary-val">Rp {totalRevenue.toLocaleString('id-ID')}</div>
                   <div className="metric-alert-pill">
-                    {adminOrders.filter(o => o.fulfillment === 'Diproses').length} paket menunggu antar
+                    {adminOrders.filter(o => matchesOrderStatusFilter(o, 'Diproses')).length} paket menunggu antar
                   </div>
                 </div>
               </div>
@@ -2006,30 +2035,30 @@ export default function AdminPage() {
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button 
-                    onClick={handleDownloadSalesReportCSV} 
+                    onClick={handleDownloadSalesReportExcel} 
                     className="purpose-action-btn primary" 
                     style={{ textTransform: 'capitalize', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                    title="Unduh seluruh rekapitulasi data pesanan dan keuangan dalam format CSV"
+                    title="Unduh seluruh rekapitulasi data pesanan dan keuangan dalam format Excel (.xls)"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                       <polyline points="7 10 12 15 17 10"></polyline>
                       <line x1="12" y1="15" x2="12" y2="3"></line>
                     </svg>
-                    Unduh Laporan CSV
+                    Unduh Laporan Excel
                   </button>
                   <button 
-                    onClick={handleDownloadProductsCSV} 
+                    onClick={handleDownloadProductsExcel} 
                     className="purpose-action-btn secondary" 
                     style={{ textTransform: 'capitalize', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                    title="Unduh data katalog seluruh produk dan stok dalam format CSV"
+                    title="Unduh data katalog seluruh produk dan stok dalam format Excel (.xls)"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                       <polyline points="7 10 12 15 17 10"></polyline>
                       <line x1="12" y1="15" x2="12" y2="3"></line>
                     </svg>
-                    Unduh Data Produk
+                    Unduh Data Produk (Excel)
                   </button>
                 </div>
               </div>
