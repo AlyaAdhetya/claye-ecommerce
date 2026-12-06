@@ -1082,6 +1082,122 @@ input, select, textarea {
   pointer-events: none;
 }
 
+.claye-lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background-color: rgba(18, 16, 14, 0.92);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.claye-lightbox-content {
+  position: relative;
+  max-width: 94vw;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.claye-lightbox-img {
+  max-width: 92vw;
+  max-height: 82vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
+  background-color: #FAF8F5;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.45);
+}
+
+.claye-lightbox-caption {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: #FAF7F2;
+  font-size: 0.88rem;
+  font-weight: 500;
+  text-align: center;
+}
+
+.claye-lightbox-counter {
+  background-color: rgba(255, 255, 255, 0.16);
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+}
+
+.claye-lightbox-close {
+  position: fixed;
+  top: 1rem;
+  right: 1.25rem;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background-color: rgba(36, 32, 29, 0.85);
+  color: #FFFFFF;
+  font-size: 1.15rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+}
+
+.claye-lightbox-nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background-color: rgba(36, 32, 29, 0.82);
+  color: #FFFFFF;
+  font-size: 1.65rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+}
+
+.claye-lightbox-nav.prev {
+  left: 1rem;
+}
+
+.claye-lightbox-nav.next {
+  right: 1rem;
+}
+
+@media (max-width: 600px) {
+  .claye-lightbox-overlay {
+    padding: 0.75rem;
+  }
+  .claye-lightbox-img {
+    max-width: 96vw;
+    max-height: 78vh;
+  }
+  .claye-lightbox-nav {
+    width: 36px;
+    height: 36px;
+    font-size: 1.35rem;
+  }
+  .claye-lightbox-nav.prev {
+    left: 0.45rem;
+  }
+  .claye-lightbox-nav.next {
+    right: 0.45rem;
+  }
+}
+
 .thumbnail-gallery-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
