@@ -890,6 +890,7 @@ export function ShopProvider({ children }) {
       itemsSummary: dbo.order_items?.map(oi => (oi.glaze_name_snapshot && oi.glaze_name_snapshot !== 'Default' && oi.glaze_name_snapshot !== 'Standar') ? `${oi.product_name_snapshot} (${oi.glaze_name_snapshot})` : oi.product_name_snapshot).join(' + ') || 'Karya Keramik Kurasi',
       variantSummary: dbo.order_items?.map(oi => `${oi.glaze_name_snapshot || 'Standar'} • Jml: ${oi.quantity}`).join(', ') || '',
       items: dbo.order_items?.map(oi => ({
+        id: oi.product_id || null,
         name: oi.product_name_snapshot,
         code: oi.glaze_name_snapshot,
         selectedCode: oi.glaze_name_snapshot,
@@ -900,6 +901,7 @@ export function ShopProvider({ children }) {
       discount: Number(notesMeta.discount) || 0,
       couponCode: notesMeta.couponCode || null,
       cancelReason: notesMeta.cancelReason || null,
+      stockDeducted: Boolean(notesMeta.stockDeducted),
       shippingFee: Number(dbo.shipping_fee) || 15000,
       grandTotal: Number(dbo.grand_total) || 0,
       fulfillment,
@@ -1698,6 +1700,7 @@ export function ShopProvider({ children }) {
       itemsSummary: itemsToOrder.map(i => i.selectedCode ? `${i.name} (${i.selectedCode})` : i.name).join(' + '),
       variantSummary: itemsToOrder.map(i => `${i.selectedCode ? `Kode: ${i.selectedCode}` : 'Standar'} • Jml: ${i.quantity}`).join(', '),
       items: itemsToOrder.map(i => ({
+        id: i.id,
         name: i.name,
         code: i.selectedCode,
         selectedCode: i.selectedCode,
@@ -1746,6 +1749,42 @@ export function ShopProvider({ children }) {
     return newOrder;
   };
 
+  const applyOrderStockDelta = (orderObj, direction) => {
+    if (!orderObj || !Array.isArray(orderObj.items) || orderObj.items.length === 0) return;
+
+    const currentProds = productsRef.current || [];
+    const deltaByProdId = new Map();
+
+    orderObj.items.forEach(item => {
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      const matched = currentProds.find(p =>
+        (item.id && Number(p.id) === Number(item.id)) ||
+        (item.name && p.name && p.name.trim().toLowerCase() === item.name.trim().toLowerCase())
+      );
+      if (matched) {
+        deltaByProdId.set(matched.id, (deltaByProdId.get(matched.id) || 0) + direction * qty);
+      }
+    });
+
+    if (deltaByProdId.size === 0) return;
+
+    const updatedStocks = [];
+    setProducts(prev => prev.map(p => {
+      if (deltaByProdId.has(p.id)) {
+        const nextStock = Math.max(0, (Number(p.stock) || 0) + deltaByProdId.get(p.id));
+        updatedStocks.push({ id: p.id, nextStock });
+        return { ...p, stock: nextStock, isAdminEdited: true, updatedAt: Date.now() };
+      }
+      return p;
+    }));
+
+    if (isSupabaseConfigured()) {
+      updatedStocks.forEach(({ id, nextStock }) => {
+        supabaseService.updateStock(id, nextStock);
+      });
+    }
+  };
+
   const updateOrderFulfillment = (orderId, newStatus) => {
     const existing = orders.find(o => o.id === orderId);
     const nextPayment = newStatus.startsWith('Selesai')
@@ -1754,25 +1793,51 @@ export function ShopProvider({ children }) {
         ? 'Dibatalkan'
         : (existing?.paymentMethod?.includes('COD') ? 'Menunggu Pembayaran' : existing?.paymentStatus);
 
-    setOrders(prev =>
-      prev.map(ord => ord.id === orderId ? { ...ord, fulfillment: newStatus, paymentStatus: nextPayment } : ord)
-    );
-    if (isSupabaseConfigured()) {
-      supabaseService.updateOrderStatus(orderId, newStatus, nextPayment);
-    }
-    showToast(`Status pengiriman ${orderId} diubah menjadi "${newStatus}".`, 'success');
-  };
+    const willBeCompleted = newStatus.startsWith('Selesai');
+    const wasDeducted = Boolean(existing?.stockDeducted);
+    let nextStockDeducted = wasDeducted;
 
-  const cancelOrder = (orderId, reason = 'Dibatalkan oleh pelanggan') => {
+    if (willBeCompleted && !wasDeducted) {
+      applyOrderStockDelta(existing, -1);
+      nextStockDeducted = true;
+    } else if (!willBeCompleted && wasDeducted) {
+      applyOrderStockDelta(existing, 1);
+      nextStockDeducted = false;
+    }
+
     setOrders(prev =>
       prev.map(ord =>
         ord.id === orderId
-          ? { ...ord, fulfillment: 'Dibatalkan', paymentStatus: 'Dibatalkan', cancelReason: reason }
+          ? { ...ord, fulfillment: newStatus, paymentStatus: nextPayment, stockDeducted: nextStockDeducted }
           : ord
       )
     );
     if (isSupabaseConfigured()) {
-      supabaseService.updateOrderStatus(orderId, 'Dibatalkan', 'Dibatalkan', reason);
+      supabaseService.updateOrderStatus(orderId, newStatus, nextPayment, null, nextStockDeducted);
+    }
+    showToast(
+      willBeCompleted && !wasDeducted
+        ? `Status ${orderId} menjadi "${newStatus}" & stok produk otomatis berkurang.`
+        : `Status pengiriman ${orderId} diubah menjadi "${newStatus}".`,
+      'success'
+    );
+  };
+
+  const cancelOrder = (orderId, reason = 'Dibatalkan oleh pelanggan') => {
+    const existing = orders.find(o => o.id === orderId);
+    if (existing?.stockDeducted) {
+      applyOrderStockDelta(existing, 1);
+    }
+
+    setOrders(prev =>
+      prev.map(ord =>
+        ord.id === orderId
+          ? { ...ord, fulfillment: 'Dibatalkan', paymentStatus: 'Dibatalkan', cancelReason: reason, stockDeducted: false }
+          : ord
+      )
+    );
+    if (isSupabaseConfigured()) {
+      supabaseService.updateOrderStatus(orderId, 'Dibatalkan', 'Dibatalkan', reason, false);
     }
     showToast(`Pesanan ${orderId} berhasil dibatalkan.`, 'info');
   };

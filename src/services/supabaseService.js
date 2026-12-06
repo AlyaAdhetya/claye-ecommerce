@@ -412,7 +412,7 @@ export const supabaseService = {
     }
   },
 
-  async updateOrderStatus(orderNumber, fulfillmentLabel, paymentLabel, cancelReason = null) {
+  async updateOrderStatus(orderNumber, fulfillmentLabel, paymentLabel, cancelReason = null, stockDeducted = null) {
     if (!isSupabaseConfigured() || !supabase || !orderNumber) return null;
     try {
       const fLower = (fulfillmentLabel || '').toLowerCase();
@@ -432,7 +432,7 @@ export const supabaseService = {
         updated_at: new Date().toISOString()
       };
 
-      if (cancelReason) {
+      if (cancelReason || stockDeducted !== null) {
         const { data: existing } = await supabase
           .from('orders')
           .select('customer_notes')
@@ -446,7 +446,9 @@ export const supabaseService = {
         } catch {
           notesObj = {};
         }
-        updateFields.customer_notes = JSON.stringify({ ...notesObj, cancelReason });
+        if (cancelReason) notesObj.cancelReason = cancelReason;
+        if (stockDeducted !== null) notesObj.stockDeducted = Boolean(stockDeducted);
+        updateFields.customer_notes = JSON.stringify(notesObj);
       }
 
       const { error } = await supabase
